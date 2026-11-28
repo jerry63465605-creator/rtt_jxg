@@ -18635,6 +18635,29 @@ RESPONSE_EFFECTS['18414'] = {
 	notes: '计分阶段开始时：建设1支海军',
 }
 
+/*
+ * 18415：出牌阶段开始时，若<澳大利亚>相邻地区有日本海军：英国损耗2张牌，日本获得2分。
+ * 参考：14915 轰炸纽约（has_pieces 邻接判定 + attrition_passive + add_axis_score）
+ *       14918 替代物资（play_start + filter 条件）
+ */
+RESPONSE_EFFECTS['18415'] = {
+	name: '空袭达尔文港',
+	actor: '日本',
+	trigger: {
+		on: 'play_start',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS) return false
+			if (ctx && ctx.nation && ctx.nation !== '日本') return false
+			/* <澳大利亚>相邻地区有日本海军才值得问（同 14915 的邻接写法） */
+			return has_pieces(g, {
+				space: '澳大利亚', adjacent: true, excludeSelf: true,
+				nation: '日本', types: ['navy'],
+			})
+		},
+	},
+	notes: '出牌阶段开始时，若<澳大利亚>相邻地区有日本海军：英国损耗2张牌，日本获得2分',
+}
+
 /* 18421：多地区之一征召，参考 18316 英镑区（scoring 选地区征召） */
 RESPONSE_EFFECTS['18421'] = {
 	name: '增援太平洋诸岛',
@@ -19134,6 +19157,23 @@ const RESPONSE_EFFECT_IMPL = {
 			desc: (r && r.ok !== false)
 				? ('在<' + data.name_of(Number(choice)) + '>建设 1 支海军')
 				: ('（建设失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 18415：照抄 14915 的 impl，损耗目标换英国、加分 4 -> 2 */
+	'18415': (game, side, ctx) => {
+		const lost = attrition_passive(game, '英国', 2)
+		add_axis_score(game, 2)
+		/*
+		 * 牌不足时 attrition_passive 会折算扣分（lost.attrition_short）。
+		 * 只报「损耗 N 张」会让人以为效果落空，这里把扣分也写进描述。
+		 */
+		const short = (lost && lost.attrition_short) || 0
+		return {
+			ok: true,
+			desc: '英国损耗 ' + ((lost && lost.length) || 0) + ' 张牌' +
+				(short ? '（牌库不足，另扣 ' + short + ' 分）' : '') +
+				'，日本获得 2 分',
 		}
 	},
 
