@@ -16905,15 +16905,24 @@ function guard_card_candidates(game, victim, attacker, space, kind) {
 		const oSide = tr.owner_side || (tr.nation ? faction_of_nation(tr.nation) : myF)
 		if (oSide !== myF) continue
 		if (eff.trigger.filter && !eff.trigger.filter(game, ctx, oSide)) continue
+		/*
+		 * 【2026-11-29 修·军备卡发动代价】
+		 * 响应区军备卡发动统一要弃 1 张手牌（charge_armament_cost）。
+		 * 旧实现 cost:0 -> 客户端不弹弃牌框、服务端也不收代价 ——
+		 * 表现：guard 打出《哈肯贝格堡》没有弃牌（game 14）。
+		 * 这里标 cost:1 + discard_nation，客户端复用 start_guard_discard 弹框。
+		 * （无手牌时 charge_armament_cost 自动改损耗牌库。）
+		 */
 		out.push({
 			card_id: tr.card_id,
 			nation: tr.nation || owner,
 			name: (inst_card(tr.card_id) || {}).name || eff.name || '?',
 			desc: '',
-			cost: 0,
+			cost: 1,
 			cost_filter: null,
 			src: 'response',
 			owner_side: oSide,
+			discard_nation: tr.nation || eff.actor || owner,
 		})
 	}
 
@@ -35250,22 +35259,38 @@ function action_resolve_battle(game, side, current, arg) {
 					game.log.push('【' + owner + '】手中没有这张牌')
 					return game
 				}
-				/* 代价：玩家指定；未指定/不够就拒绝（服务端永不替玩家挑） */
-				const need = entry.cost || 0
-				const filter = entry.cost_filter || null
-				const typeName = filter === 'response' ? '响应牌' : '手牌'
-				const pool = (game.hands[owner] || []).filter(id =>
-					id !== want && (!filter || filter_matches_card(id, filter)))
-				const drop = ((arg && arg.drop) || [])
-					.map(String)
-					.filter(id => pool.indexOf(id) >= 0 && id !== want)
-				if (drop.length < need) {
-					game.log.push('《' + entry.name + '》需弃置 ' + need + ' 张' +
-						typeName + '（当前指定 ' + drop.length + ' 张）')
-					return game
+				/*
+				 * 代价：玩家指定；未指定/不够就拒绝（服务端永不替玩家挑）。
+				 *
+				 * 手牌响应卡（15410 武士道等）走 entry.cost 通用弃牌；
+				 * 响应区【军备卡】（18317/14919/14914）统一走 charge_armament_cost
+				 * —— 它含"无手牌改损耗牌库"口径，且日志格式与其它军备卡一致
+				 * （game 14 曾因这里没扣牌被发现）。
+				 */
+				if (fromResponse) {
+					const _gc = charge_armament_cost(game, String(inst_card_id(want)), want,
+						arg && arg.drop)
+					if (_gc && _gc.ok === false) {
+						game.log.push('【军备卡】' + (_gc.reason || '代价未支付'))
+						return game
+					}
+				} else {
+					const need = entry.cost || 0
+					const filter = entry.cost_filter || null
+					const typeName = filter === 'response' ? '响应牌' : '手牌'
+					const pool = (game.hands[owner] || []).filter(id =>
+						id !== want && (!filter || filter_matches_card(id, filter)))
+					const drop = ((arg && arg.drop) || [])
+						.map(String)
+						.filter(id => pool.indexOf(id) >= 0 && id !== want)
+					if (drop.length < need) {
+						game.log.push('《' + entry.name + '》需弃置 ' + need + ' 张' +
+							typeName + '（当前指定 ' + drop.length + ' 张）')
+						return game
+					}
+					for (const id of drop.slice(0, need)) discard_card(game, owner, id)
+					if (need) game.log.push('【' + owner + '】弃置 ' + need + ' 张' + typeName)
 				}
-				for (const id of drop.slice(0, need)) discard_card(game, owner, id)
-				if (need) game.log.push('【' + owner + '】弃置 ' + need + ' 张' + typeName)
 
 				/*
 				 * 效果执行：手牌增强卡走 ECHO_EFFECTS[id].armed.run；
