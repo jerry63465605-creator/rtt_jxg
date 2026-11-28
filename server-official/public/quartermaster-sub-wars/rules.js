@@ -18640,6 +18640,27 @@ RESPONSE_EFFECTS['18414'] = {
  * 参考：14915 轰炸纽约（has_pieces 邻接判定 + attrition_passive + add_axis_score）
  *       14918 替代物资（play_start + filter 条件）
  */
+/*
+ * 18417：发起海战后：对相邻地区发起 1 次海战。
+ * 参考 15430 奇袭：用 __battle_from_card 精确屏蔽【自己】，不屏蔽其它卡。
+ * 候选 = ctx.space 的相邻海域，由 space_candidates_view 的官方 battle 校验兜底
+ *        （battle_initiators 为空的地区不会出现在候选里 —— "没有可发起的部队"
+ *        由官方候选天然处理，不需要额外判断）。
+ */
+RESPONSE_EFFECTS['18417'] = {
+	name: '帝国海军航空队',
+	actor: '日本',
+	trigger: {
+		on: 'battle',
+		filter: (g, ctx, side) => {
+			if (!ctx || ctx.kind !== 'sea' || ctx.nation !== '日本') return false
+			if (g.__battle_from_card === '18417') return false
+			return true
+		},
+	},
+	notes: '发起海战后：对相邻地区发起1次海战',
+}
+
 RESPONSE_EFFECTS['18415'] = {
 	name: '空袭达尔文港',
 	actor: '日本',
@@ -19157,6 +19178,41 @@ const RESPONSE_EFFECT_IMPL = {
 			desc: (r && r.ok !== false)
 				? ('在<' + data.name_of(Number(choice)) + '>建设 1 支海军')
 				: ('（建设失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 18417：选相邻海域 -> 再发起 1 次海战（15430 同款 fromCard 精确屏蔽） */
+	'18417': (game, side, ctx, choice) => {
+		const nat = '日本'
+		const base = Number(ctx && ctx.space)
+		if (!Number.isFinite(base)) return { ok: false, desc: '（无海战发起地区）' }
+		if (choice === undefined || choice === null) {
+			/* 候选 = 相邻海域；spacesFn 返回的地区再经官方 battle_initiators 校验 */
+			const nearSeas = get_connections(game, base, faction_of_nation(nat))
+				.filter(sp => data.spaces[sp] && data.spaces[sp].terrain === 'sea')
+			const cands = space_candidates_view(game, nat, {
+				op: 'battle', kind: 'sea',
+				spacesFn: (g, actor) => nearSeas,
+			}).filter(x => battle_initiators(game, nat, Number(x.id)).length > 0)
+			/*
+			 * event_cands_filter 的 battle 分支只排除"有本国部队的地区"，
+			 * 不做 battle_initiators 校验（那是 step_space_candidates 全图分支才有的）。
+			 * 所以这里显式补一次：没有可发起部队的相邻海域不能给玩家选。
+			 */
+			if (!cands.length)
+				return { ok: true, desc: '（没有可发起海战的相邻海域，跳过）' }
+			return {
+				pending: true, kind: 'space', candidates: cands,
+				prompt: '《帝国海军航空队》选择要发起海战的相邻海域',
+			}
+		}
+		const sp = Number(choice)
+		const r = do_sea_battle_at(game, sp, nat, { fromCard: '18417' })
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('对<' + data.name_of(sp) + '>再发起 1 次海战')
+				: ('（海战未发动：' + ((r && r.reason) || '') + '）'),
 		}
 	},
 
