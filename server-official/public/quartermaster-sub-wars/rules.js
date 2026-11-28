@@ -35358,6 +35358,12 @@ function action_resolve_battle(game, side, current, arg) {
 			/* B34：counter 重放也必须带出本场已问窗口，否则桌上暗置响应卡会被再问一次 */
 			mark_battle_asked(game, pb, 'guard')
 			const opt = battle_replay_opt(game, pb, {
+				/*
+				 * 【2026-11-29 修·battleOnly 保护失效】counter/defend 都是同一场战斗的重放，
+				 * 必须带 resume:true，否则 do_battle 开头会把 guard 阶段注册的
+				 * battleOnly protect 清掉（18317 哈肯贝格堡在云雾+空军场景失效）。
+				 */
+				resume: true,
 				/* 重放防守方已选定的代受空军 */
 				defend_air: pb.defend_air,
 				counter_air: wants ? arg.counter_air : undefined,
@@ -35398,8 +35404,14 @@ function action_resolve_battle(game, side, current, arg) {
 		/* B34：defend 阶段说明本场保护窗口已表态，记账后重放全量带出 */
 		mark_battle_asked(game, pb, 'guard')
 		const opt = battle_replay_opt(game, pb, {
-		/* use_air 有值 -> 代受；否则视为不代受 */
-		defend_air: (arg && arg.use_air != null) ? arg.use_air : undefined,
+			/*
+			 * 【2026-11-29 修·battleOnly 保护失效】同 counter：defend 也是同一场战斗重放，
+			 * 必须 resume:true，否则 guard 阶段注册的 battleOnly protect 会在
+			 * do_battle 开头被清掉（game 14：18317 + 云雾 + 空军，法国陆军误被移除）。
+			 */
+			resume: true,
+			/* use_air 有值 -> 代受；否则视为不代受 */
+			defend_air: (arg && arg.use_air != null) ? arg.use_air : undefined,
 			air_retreat: (arg && arg.retreat != null) ? arg.retreat : undefined,
 			/*
 			 * 【2026-11-05 修复·15410 武士道】必须带 guard_done。
