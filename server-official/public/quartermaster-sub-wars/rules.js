@@ -18641,6 +18641,28 @@ RESPONSE_EFFECTS['18414'] = {
  *       14918 替代物资（play_start + filter 条件）
  */
 /*
+ * 18416：计分阶段开始时：打出 1 张[响应卡]。
+ * 参考 7904 亡命之计（kind:'card' 选牌 + facedown_response 暗置）；
+ * 唯一差异：7904 从弃牌堆取、18416 从【手牌】取（facedown_response 省略第 4 参）。
+ * 客户端 kind:'card' 走卡片网格（play.js L9164），候选带 img 即可，无需新 UI。
+ */
+RESPONSE_EFFECTS['18416'] = {
+	name: '国家总动员法',
+	actor: '日本',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS) return false
+			if (ctx && ctx.nation && ctx.nation !== '日本') return false
+			/* 手牌里没有响应卡就不必问（7904 同款降级） */
+			return (g.hands['日本'] || []).some(id =>
+				is_card_type(String(inst_card_id(id)), 'RESPONSE'))
+		},
+	},
+	notes: '计分阶段开始时：打出1张[响应卡]',
+}
+
+/*
  * 18418：建设海军后：对相邻地区发起 1 次海战。
  * 触发 ctx = { nation, space, type, piece_id }（build_piece 派发，见 L10539）。
  * 效果与 18417 完全同构，只是 fromCard 换成 '18418'。
@@ -19237,6 +19259,32 @@ const RESPONSE_EFFECT_IMPL = {
 	},
 
 	/* 18417：选相邻海域 -> 再发起 1 次海战（15430 同款 fromCard 精确屏蔽） */
+	/* 18416：照抄 7904 亡命之计，唯一差异是从【手牌】取（省略第 4 参） */
+	'18416': (game, side, ctx, choice) => {
+		const dn = '日本'
+		const pool = (game.hands[dn] || []).filter(id =>
+			is_card_type(String(inst_card_id(id)), 'RESPONSE'))
+		if (choice === undefined || choice === null) {
+			if (!pool.length) return { ok: false, desc: '（手牌中没有响应牌）' }
+			return {
+				pending: true, kind: 'card',
+				/* 候选带卡图字段：客户端 kind:'card' 走卡片网格（7904 同款） */
+				candidates: pool.map(id => {
+					const c = inst_card(id) || {}
+					return {
+						id: id, face: String(inst_card_id(id)),
+						name: c.name || id, type: c.type, img: c.img, text: c.text,
+					}
+				}),
+				prompt: '从手牌选择 1 张响应牌（暗置于桌面）',
+			}
+		}
+		/* 省略第 4 参 -> facedown_response 从 hands 取，不是 discard */
+		const fr = facedown_response(game, dn, choice)
+		if (!fr.ok) return { ok: false, desc: '（' + fr.reason + '）' }
+		return { ok: true, desc: FACEDOWN_DESC.hand }
+	},
+
 	'18417': (game, side, ctx, choice) =>
 		_jpFollowSeaBattle(game, ctx, choice, '18417', '帝国海军航空队', '（无海战发起地区）'),
 
@@ -21023,7 +21071,12 @@ function facedown_response(game, nation, card_id, from) {
 	game[src] = game[src] || {}
 	const list = game[src][nation] || (game[src][nation] = [])
 	const idx = list.indexOf(card_id)
-	if (idx < 0) return { ok: false, reason: '该牌不在' + (src === 'hand' ? '手牌' : '弃牌堆') }
+	/*
+	 * 【2026-11-29 修·文案】src 是 'hands'/'discard'（复数），
+	 * 旧判断写成 src === 'hand'（单数）永远 false ——
+	 * 从手牌取失败时会误报「该牌不在弃牌堆」。
+	 */
+	if (idx < 0) return { ok: false, reason: '该牌不在' + (src === 'hands' ? '手牌' : '弃牌堆') }
 	list.splice(idx, 1)
 	game.table_responses = game.table_responses || []
 	game.table_responses.push({
