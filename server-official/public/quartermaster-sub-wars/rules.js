@@ -18641,6 +18641,26 @@ RESPONSE_EFFECTS['18414'] = {
  *       14918 替代物资（play_start + filter 条件）
  */
 /*
+ * 18418：建设海军后：对相邻地区发起 1 次海战。
+ * 触发 ctx = { nation, space, type, piece_id }（build_piece 派发，见 L10539）。
+ * 效果与 18417 完全同构，只是 fromCard 换成 '18418'。
+ * 18417 是 battle 触发（会自触发 -> 必须 fromCard 屏蔽）；
+ * 18418 是 build 触发（海战不会再触发 build -> 不需要屏蔽，但传 fromCard 无害且同构）。
+ */
+RESPONSE_EFFECTS['18418'] = {
+	name: '联合舰队',
+	actor: '日本',
+	trigger: {
+		on: 'build',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS || !ctx) return false
+			return ctx.type === 'navy' && ctx.nation === '日本'
+		},
+	},
+	notes: '建设海军后：对相邻地区发起1次海战',
+}
+
+/*
  * 18417：发起海战后：对相邻地区发起 1 次海战。
  * 参考 15430 奇袭：用 __battle_from_card 精确屏蔽【自己】，不屏蔽其它卡。
  * 候选 = ctx.space 的相邻海域，由 space_candidates_view 的官方 battle 校验兜底
@@ -18870,6 +18890,41 @@ function _jpBaseImpl(game, cardId) {
 		desc: '<' + names.join('><') + '> 中被日本控制 ' + hit.length +
 			' 处' + (hit.length ? '（' + hit.join('、') + '）' : '') +
 			'，获得 ' + pts + ' 分',
+	}
+}
+
+	/*
+ * 18417 / 18418 共用：从锚点海域的【相邻海域】再发起 1 次海战。
+ *   cardId  ---- 用于 fromCard（精确屏蔽自己）与弹窗标题
+ *   noBaseDesc - 无锚点时的说明
+ * 候选口径：event_cands_filter 的 battle 分支不做 battle_initiators 校验，
+ * 所以这里显式补一次官方原子，避免"看着能选、实际发起不了"。
+ */
+function _jpFollowSeaBattle(game, ctx, choice, cardId, cardName, noBaseDesc) {
+	const nat = '日本'
+	const base = Number(ctx && ctx.space)
+	if (!Number.isFinite(base)) return { ok: false, desc: noBaseDesc }
+	if (choice === undefined || choice === null) {
+		const nearSeas = get_connections(game, base, faction_of_nation(nat))
+			.filter(sp => data.spaces[sp] && data.spaces[sp].terrain === 'sea')
+		const cands = space_candidates_view(game, nat, {
+			op: 'battle', kind: 'sea',
+			spacesFn: (g, actor) => nearSeas,
+		}).filter(x => battle_initiators(game, nat, Number(x.id)).length > 0)
+		if (!cands.length)
+			return { ok: true, desc: '（没有可发起海战的相邻海域，跳过）' }
+		return {
+			pending: true, kind: 'space', candidates: cands,
+			prompt: '《' + cardName + '》选择要发起海战的相邻海域',
+		}
+	}
+	const sp = Number(choice)
+	const r = do_sea_battle_at(game, sp, nat, { fromCard: cardId })
+	return {
+		ok: !!(r && r.ok !== false),
+		desc: (r && r.ok !== false)
+			? ('对<' + data.name_of(sp) + '>再发起 1 次海战')
+			: ('（海战未发动：' + ((r && r.reason) || '') + '）'),
 	}
 }
 
@@ -19182,39 +19237,11 @@ const RESPONSE_EFFECT_IMPL = {
 	},
 
 	/* 18417：选相邻海域 -> 再发起 1 次海战（15430 同款 fromCard 精确屏蔽） */
-	'18417': (game, side, ctx, choice) => {
-		const nat = '日本'
-		const base = Number(ctx && ctx.space)
-		if (!Number.isFinite(base)) return { ok: false, desc: '（无海战发起地区）' }
-		if (choice === undefined || choice === null) {
-			/* 候选 = 相邻海域；spacesFn 返回的地区再经官方 battle_initiators 校验 */
-			const nearSeas = get_connections(game, base, faction_of_nation(nat))
-				.filter(sp => data.spaces[sp] && data.spaces[sp].terrain === 'sea')
-			const cands = space_candidates_view(game, nat, {
-				op: 'battle', kind: 'sea',
-				spacesFn: (g, actor) => nearSeas,
-			}).filter(x => battle_initiators(game, nat, Number(x.id)).length > 0)
-			/*
-			 * event_cands_filter 的 battle 分支只排除"有本国部队的地区"，
-			 * 不做 battle_initiators 校验（那是 step_space_candidates 全图分支才有的）。
-			 * 所以这里显式补一次：没有可发起部队的相邻海域不能给玩家选。
-			 */
-			if (!cands.length)
-				return { ok: true, desc: '（没有可发起海战的相邻海域，跳过）' }
-			return {
-				pending: true, kind: 'space', candidates: cands,
-				prompt: '《帝国海军航空队》选择要发起海战的相邻海域',
-			}
-		}
-		const sp = Number(choice)
-		const r = do_sea_battle_at(game, sp, nat, { fromCard: '18417' })
-		return {
-			ok: !!(r && r.ok !== false),
-			desc: (r && r.ok !== false)
-				? ('对<' + data.name_of(sp) + '>再发起 1 次海战')
-				: ('（海战未发动：' + ((r && r.reason) || '') + '）'),
-		}
-	},
+	'18417': (game, side, ctx, choice) =>
+		_jpFollowSeaBattle(game, ctx, choice, '18417', '帝国海军航空队', '（无海战发起地区）'),
+
+	'18418': (game, side, ctx, choice) =>
+		_jpFollowSeaBattle(game, ctx, choice, '18418', '联合舰队', '（无海军建设地区）'),
 
 	/* 18415：照抄 14915 的 impl，损耗目标换英国、加分 4 -> 2 */
 	'18415': (game, side, ctx) => {
