@@ -109,6 +109,8 @@ function playHand(game, current, arg, deps) {
 
 	hand.splice(idx, 1)
 	discardOf(game, n).push(id)
+	/* 真正打出的牌 —— 持续卡明置只读这里（弃牌不记） */
+	;(P.played[n] = P.played[n] || []).push(id)
 	P.stats.played += 1
 	P.play_done[n] = true
 
@@ -133,6 +135,8 @@ function playTop(game, current, arg, deps) {
 	/* 牌堆顶 = 数组开头（与正式期 draw_cards 的 shift() 同向） */
 	const id = deck.shift()
 	discardOf(game, n).push(id)
+	/* 同 playHand：真正打出的牌才记 played */
+	;(P.played[n] = P.played[n] || []).push(String(id))
 	P.stats.played += 1
 	P.play_done[n] = true
 
@@ -315,12 +319,14 @@ function endPrelude(game, reason, deps) {
 	 *
 	 * 效果本身是常驻的（18305 走 game.ongoing、18308 走 status_aura），本来不需要这张牌；
 	 * 但玩家在正式局里需要"看得见它还在生效"，否则只能靠记忆。
-	 * 必须在清空 P.discard 之前做 —— 已打出的前奏牌都在那里。
+	 * 【2026-11-29 修】只读 P.played（真正打出的牌），不读 P.discard ——
+	 * 弃牌/损耗也进 discard：game 14 里英国只是把 18308 弃掉了，
+	 * 旧实现误把它明置到状态区（显示有、效果没有）。
 	 */
 	try {
 		const _cardsTbl = (deps && deps.cards) || {}
 		for (const _n of (deps.nations || [])) {
-			const _disc = (P.discard && P.discard[_n]) || []
+			const _disc = (P.played && P.played[_n]) || []
 			for (const _raw of _disc) {
 				const _face = String(_raw).split('#')[0]
 				const _def = _cardsTbl[_face]
@@ -342,6 +348,7 @@ function endPrelude(game, reason, deps) {
 	P.hands = {}
 	P.decks = {}
 	P.discard = {}
+	P.played = {}
 
 	const nations = deps.nations || []
 	const first = nations.length ? nations[0] : game.current_nation
@@ -1202,6 +1209,7 @@ function nestPlayTop(game, nation, deps) {
 	}
 
 	;(P.discard[nation] = P.discard[nation] || []).push(id)
+	;(P.played[nation] = P.played[nation] || []).push(String(id))
 
 	const def = (deps.cards && deps.cards[id]) || null
 	game.log.push('【前奏】' + nation + ' 嵌套打出牌堆顶《' +
@@ -1277,6 +1285,7 @@ function nestPlayCard(game, nation, cardId, deps) {
 	}
 
 	;(P.discard[nation] = P.discard[nation] || []).push(String(cardId))
+	;(P.played[nation] = P.played[nation] || []).push(String(cardId))
 
 	const def = (deps.cards && deps.cards[String(cardId)]) || null
 	game.log.push('【前奏】' + nation + ' 嵌套打出《' +
@@ -1677,6 +1686,7 @@ function searchPick(game, current, arg, deps) {
 		 * 这里只做「入弃牌堆 + 压栈 + 跑 seg1」，不再 shift 牌堆。
 		 */
 		;(P.discard[deckNation] = P.discard[deckNation] || []).push(String(id))
+		;(P.played[deckNation] = P.played[deckNation] || []).push(String(id))
 		game.log.push('【前奏】' + deckNation + ' 被打出《' + cname + '》（来自' +
 			(fromPrelude ? '前奏牌堆' : '牌堆') + '，嵌套结算）')
 		const def = (deps.cards && deps.cards[String(id).split('#')[0]]) || null
@@ -2455,4 +2465,6 @@ module.exports = {
 	handle,
 	canAct,
 	resolveCard,
+	/* 导出以便回归测试直接验证「持续卡明置只读 played」 */
+	endPrelude,
 }

@@ -120,6 +120,11 @@ function init(game, deps) {
 		discard: {},
 
 		/* ---- 前奏专属 ---- */
+		/*
+		 * played：真正【打出】的前奏牌（各国家），用于持续卡明置。
+		 * 与 discard 分开 —— 弃牌/损耗也进 discard，但不能算"打出"。
+		 */
+		played: {},
 		tension: (deps && deps.preludeTension) || 0,
 		stats: { played: 0, discarded: 0 },
 	}
@@ -127,6 +132,7 @@ function init(game, deps) {
 	for (let i = 0; i < nations.length; i++) {
 		game.prelude.hands[nations[i]] = []
 		game.prelude.discard[nations[i]] = []
+		game.prelude.played[nations[i]] = []
 	}
 
 	/* 【规则书 B 节】前奏局要从正式牌堆删除这 5 张 */
