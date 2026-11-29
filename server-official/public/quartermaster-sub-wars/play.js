@@ -9809,15 +9809,27 @@ function update_pending_trigger_box() {
 		resp_ui_sig = sig
 	}
 	claim_ask_box('response_order')
+	/*
+	 * 【2026-11-29 修·排序框永久残留】
+	 * 旧实现手写 #ask_box DOM（innerHTML='' / remove('hide') / createElement），
+	 * 绕过了 render_box_into，_box_last_sig['ask_box'] 仍停在 'NULL\x01\x01'。
+	 * 玩家点「全部跳过」后 pt=null，!pt 分支调 render_ask_box(null) 时
+	 * sig 相同被去重直接 return —— DOM 永不收起，必须硬刷新。
+	 *
+	 * 改为与 response_choice 卡片网格（L9196）同款：
+	 *   先 render_ask_box 登记 sig（标题+提示，options=[] 是信息框，照常显示），
+	 *   再 append 排序表格与按钮。
+	 * 这样清理时 sig 从「排序框签名」变为 'NULL\x01\x01'，能正常收起。
+	 * 玩家看到的文案与 DOM 结构不变。
+	 */
+	render_ask_box(
+		'响应卡结算顺序（请排序后确认）',
+		'多张响应卡同时触发，决定先后结算顺序；确认后逐张询问是否发动。' +
+			'「跳过」= 本次不发动、确认后不再询问（卡留在桌面）。',
+		[]
+	)
 	const box = document.getElementById('ask_box')
 	if (!box) return
-	box.innerHTML = ''
-	box.classList.remove('hide')
-	const h = document.createElement('div'); h.className = 'ask_head'
-	h.textContent = '响应卡结算顺序（请排序后确认）'; box.appendChild(h)
-	const tip = document.createElement('div'); tip.className = 'ask_text'
-	tip.textContent = '多张响应卡同时触发，决定先后结算顺序；确认后逐张询问是否发动。' +
-		'「跳过」= 本次不发动、确认后不再询问（卡留在桌面）。'; box.appendChild(tip)
 	const list = document.createElement('div'); list.style.margin = '6px 0'; box.appendChild(list)
 	const byId = {}; for (const c of cands) byId[c.card_id] = c
 	resp_ui.order.forEach((id, i) => {
