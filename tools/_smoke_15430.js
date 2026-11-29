@@ -28,6 +28,26 @@ function setupJapanNavyNearSea(g, seaId) {
 	g.piece_nation[navy] = '日本'
 	g.piece_type[navy] = 'navy'
 	try { I.grant_supply(g, navy, g.turn) } catch (e) {}
+	/*
+	 * 【2026-11-29 规则变更】陆军建设现在要求「新部队能连到脚下以外的补给源」
+	 * （can_build_at 模拟放置 + compute_supply{ignore_root_space}）。
+	 * 原场景只有一支 granted 补给的海军，而 granted 不是补给源、陆军链也不认海军，
+	 * 于是 15426 的候选会全部落空（不是回归，是新规则的正常结果）。
+	 * 这里补一条真实链：在候选陆地旁放一支日本陆军，并把该格设为日本补给点。
+	 */
+	const LAND_NB = nbrs.find(id => id !== spot && data.spaces[id] &&
+		data.spaces[id].terrain === 'land' && (data.spaces[id].connections || []).length)
+	if (LAND_NB != null) {
+		const chainSpot = (data.spaces[LAND_NB].connections || []).find(id =>
+			id !== Number(spot) && data.spaces[id] && data.spaces[id].terrain === 'land')
+		if (chainSpot != null) {
+			const chain = 'TEST_CHAIN_15430'
+			g.location[chain] = Number(chainSpot)
+			g.piece_nation[chain] = '日本'
+			g.piece_type[chain] = 'army'
+			try { I.set_supply_point(g, Number(chainSpot), '日本', true) } catch (e) {}
+		}
+	}
 	try { I.compute_supply(g) } catch (e) {}
 	return navy
 }

@@ -891,8 +891,11 @@ function navy_ab_check(game, nation, space, sup, build_mode, nbrs) {
  * 返回 { in_supply: {piece_id: true}, sources: {piece_id: 'base'|'chain'|'granted'|'aura'|'echo'},
  *        can_source: {piece_id: true} }
  */
-function compute_supply(game, conn_snap) {
+function compute_supply(game, conn_snap, opt) {
 	const snap = conn_snap || compute_connections(game)
+	/* opt.ignore_root_space：该格自身不充当补给源（见下方 roots 循环的说明） */
+	const ignoreRootAt = (opt && opt.ignore_root_space != null)
+		? Number(opt.ignore_root_space) : null
 
 	/*
 	 * 【2026-10-27】15254《战争海军》卡面第二句：
@@ -996,7 +999,18 @@ function compute_supply(game, conn_snap) {
 	 *   => 该格上的每支部队都承载 { 英国, 法国 }
 	 */
 	for (const [loc, pids] of Object.entries(bySpace)) {
-		const srcSet = supply_sources_at(game, Number(loc), pids)
+		/*
+		 * 【2026-11-29 玩家口径】建设判定专用：ignore_root_space 指定的那一格
+		 * 不再向外贡献"本格补给源"（通用补给点 / 大本营 / 卡牌授予的源）。
+		 *
+		 * 用途：can_build_at 模拟放置新陆军时，要求它连到【脚下以外】的补给源 ——
+		 *   夏威夷这种"自己就是补给点、周围没有补给陆军"的孤岛会被正确拒绝。
+		 * 只影响该格上部队能否【以本格为根】，不影响别格往外传根；
+		 * 不传 opt 时行为与改造前完全一致。
+		 */
+		const srcSet = (ignoreRootAt != null && Number(loc) === ignoreRootAt)
+			? {}
+			: supply_sources_at(game, Number(loc), pids)
 		const srcNats = Object.keys(srcSet)
 		if (!srcNats.length) continue
 		for (const pid of pids) {
@@ -10368,17 +10382,42 @@ function can_build_at(game, nation, space, type) {
 		return { ok: true, reason: '本国大本营' }
 
 	/*
-	 * 2. 邻接【处于补给状态的同国部队】
+	 * 2. 【2026-11-29 玩家口径】模拟放置新陆军，要求它连到【脚下以外】的补给源。
+	 *
+	 * 规则原话：「当地不是补给源，该新建部队也应该有补给，才允许建设」。
+	 * 旧实现的判据是「邻接处于补给状态的同国部队」，与"新部队是否真的补给"不等价：
+	 *   · 夏威夷（data.supply=true，孤岛，只有脚下是本格补给点）——旧实现只要旁边
+	 *     有补给海军就放行，而新陆军实际上完全靠脚下那个 ★ 才有补给；
+	 *   · 加拿大 / 拉丁美洲 / 新西兰 —— 靠邻接海军被放行，但陆军补给链
+	 *     只接受陆军续接，新陆军落地即断补。
+	 *
+	 * 做法：临时放一支 probe 陆军，用 compute_supply(..., {ignore_root_space: space})
+	 * 把这格自身的源摘掉，再看 probe 是否仍 in_supply。
+	 *   · 大本营走上面的第 1 条，不受影响（含迁都后的新都）；
+	 *   · 光环供货（15346/17838，source='aura'）仍算补给 —— 若日后要求光环也不算，
+	 *     在这里再判 sources[probe] 即可。
 	 */
-	const supply = compute_supply(game)
-	for (const nb of nbrs) {
-		for (const p of pieces_on(game, nb)) {
-			if (game.piece_nation[p] === nation && supply.in_supply[p])
-				return { ok: true, reason: '邻接 ' + data.name_of(nb) + ' 的补给部队' }
-		}
+	const probe = '__build_probe'
+	game.location[probe] = space
+	game.piece_nation[probe] = nation
+	game.piece_type[probe] = 'army'
+	let probeOk = false
+	try {
+		const s = compute_supply(game, null, { ignore_root_space: space })
+		probeOk = !!(s.in_supply || {})[probe]
+	} finally {
+		delete game.location[probe]
+		delete game.piece_nation[probe]
+		delete game.piece_type[probe]
 	}
+	if (probeOk)
+		return { ok: true, reason: '新部队可连回本格以外的补给源' }
 
-	return { ok: false, reason: '须位于本国大本营或邻接处于补给状态的同国部队' }
+	return {
+		ok: false,
+		reason: data.name_of(space) +
+			'：新陆军落下后连不到本格以外的补给源（本格补给点不算）',
+	}
 }
 
 /*
@@ -15559,57 +15598,53 @@ const ECHO_EFFECTS = {
 		},
 	},
 
-	/* ---- 15411 夜间运输：日本回合开始时（armed 询问），弃1响应 -> 选1支日本陆/海军 ---- */
+	/* ---- 15411 夜间运输：出牌阶段开始时【手动打出】，弃1响应 -> 选1支日本陆/海军 ---- */
 	'15411': {
 		name: '夜间运输', actor: '日本',
 		/*
-		 * 【2026-11-08 玩家口径 · 改 B】时点从「补给阶段主动打出」改为
-		 * 【日本回合开始（resource 阶段）弹窗询问】，走 armed 通道；
-		 *   · 不再能主动打出（CARD_TRIGGERS['15411'] 已删）；
-		 *   · 目标：任意 1 支日本陆军或海军（**不再限定"无补给"**）；
-		 *   · 两步交互：先弃 1 张[响应卡]（代价，客户端复用选牌框），
-		 *     再由 run 返回 need:'piece' 让玩家点高亮部队，第二次提交结算。
+		 * 【2026-11-29 玩家口径 · 改 C】时点从「日本回合开始（resource 阶段）自动询问」
+		 * 改为【出牌阶段开始时手动打出】，与 15408《山本五十六指挥大和号》同款：
+		 *   · kind:'play_start' + CARD_TRIGGERS['15411']（见下方注册）
+		 *   · armed 块删除 —— 回合开始不再弹窗询问
+		 *   · 代价与两步交互不变：弃 1 张[响应卡] -> 点高亮部队（need:'piece'）-> grant_supply
+		 *
+		 * 旧实现的 armed.ready 两条预检（手里有可弃响应卡 / 场上有日本陆海军）：
+		 *   前者由 play_card 的通用代价段负责（pay_event_cost 付不起 -> 打不出）；
+		 *   后者在 run 开头判，候选为空直接拒绝（不吞卡、不占名额）。
 		 */
-		armed: {
-			when: 'nation_turn_start',
-			actor: '日本',
-			cost: { discard: 1, filter: 'response' },
-			desc: '日本回合开始时：弃1张响应卡，选择1支日本陆军或海军，其在本回合内总是处于补给状态',
-			ready(game) {
-				/* ① 手里得有可弃的[响应卡]（本卡自身除外） ② 场上得有日本陆/海军 */
-				const canDrop = (game.hands['日本'] || []).some(cid => {
-					if (String(inst_card_id(cid)) === '15411') return false
-					const c = inst_card(cid)
-					return !!(c && String(c.type).toUpperCase() === 'RESPONSE')
-				})
-				if (!canDrop) return false
-				return pick_unit_candidates(game, { nation: '日本', types: ['army', 'navy'] }).length > 0
-			},
-			run(game, ctx, arg) {
-				const a = arg || {}
-				const cands = pick_unit_candidates(game, { nation: '日本', types: ['army', 'navy'] })
-				if (!cands.length)
-					return { ok: true, skip: true, desc: '场上没有日本陆军或海军' }
-				if (a.piece == null)
-					return {
-						need: 'piece', candidates: cands, pick: 1, pickMin: 1,
-						desc: '夜间运输：请选择 1 支日本陆军或海军',
-					}
-				const pick = String(a.piece)
-				if (cands.indexOf(pick) < 0)
-					return { ok: false, reason: '只能选择 1 支日本陆军或海军（当前可选 ' + cands.length + ' 支）' }
-				/* 复用既有补给覆盖机制 */
-				if (typeof ensure_supply_override === 'function')
-					ensure_supply_override(game)
-				grant_supply(game, pick, game.turn)
+		kind: 'play_start',
+		cost: { discard: 1, filter: 'response' },
+		/*
+		 * 主动打出的两步交互走【通用 pickUnit 机制】：
+		 * event_card_needs 见到 eff.pickUnit 且 arg.piece 为空时返回 need:'piece'，
+		 * 客户端高亮部队、玩家点选后带 piece 重发 play_card。
+		 * 候选与下面 run 用的 pick_unit_candidates 同一口径，不会漂移。
+		 */
+		pickUnit: { nation: '日本', types: ['army', 'navy'] },
+		run(game, ctx) {
+			const a = (ctx && ctx.arg) || {}
+			const cands = pick_unit_candidates(game, { nation: '日本', types: ['army', 'navy'] })
+			if (!cands.length)
+				return { ok: false, reason: '场上没有日本陆军或海军，无法发动《夜间运输》' }
+			if (a.piece == null)
 				return {
-					ok: true,
-					desc: data.name_of(game.location[pick]) + ' 的' +
-						piece_type_zh(game.piece_type[pick]) + '在本回合内总是处于补给状态',
+					need: 'piece', candidates: cands, pick: 1, pickMin: 1,
+					desc: '夜间运输：请选择 1 支日本陆军或海军',
 				}
-			},
+			const pick = String(a.piece)
+			if (cands.indexOf(pick) < 0)
+				return { ok: false, reason: '只能选择 1 支日本陆军或海军（当前可选 ' + cands.length + ' 支）' }
+			/* 复用既有补给覆盖机制 */
+			if (typeof ensure_supply_override === 'function')
+				ensure_supply_override(game)
+			grant_supply(game, pick, game.turn)
+			return {
+				ok: true,
+				desc: data.name_of(game.location[pick]) + ' 的' +
+					piece_type_zh(game.piece_type[pick]) + '在本回合内总是处于补给状态',
+			}
 		},
-		desc: '日本回合开始时：弃1张响应卡，选择1支日本陆军或海军，其在本回合内总是处于补给状态',
+		desc: '出牌阶段开始时：弃1张响应卡，选择1支日本陆军或海军，其在本回合内总是处于补给状态',
 	},
 
 	/* ---- 15412 御前会议：摸牌阶段结束时，弃1响应 -> 打出1张响应卡 ---- */
@@ -17089,6 +17124,8 @@ CARD_TRIGGERS['15405'] = { kind: 'load', nation: '日本' }
 CARD_TRIGGERS['15406'] = { kind: 'load', nation: '日本' }
 CARD_TRIGGERS['15407'] = { kind: 'self', phase: 'discard', nation: '日本' }
 CARD_TRIGGERS['15408'] = { kind: 'play_start', nation: '日本' }
+/* 【2026-11-29】15411 夜间运输：改回「出牌阶段开始时手动打出」（原 armed/nation_turn_start 自动询问已删） */
+CARD_TRIGGERS['15411'] = { kind: 'play_start', nation: '日本' }
 CARD_TRIGGERS['15409'] = { kind: 'self', phase: 'scoring', nation: '日本' }
 CARD_TRIGGERS['15410'] = { kind: 'load', nation: '日本' }
 /*
