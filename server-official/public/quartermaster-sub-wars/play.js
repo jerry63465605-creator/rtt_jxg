@@ -317,28 +317,6 @@ function update_map() {
 	 * 响应框只会清自己的 ask_state，不会覆盖本框）。
 	 */
 	update_pending_status_ask_box()
-	/*
-	 * 【2026-11-29 绝对兜底·UI 残留】
-	 * 响应排序窗口点「全部跳过」后，服务端已清 response_stack、
-	 * view.pending_trigger 已为 null，但偶发仍残留排序框（玩家需硬刷新）。
-	 * 前面 update_pending_trigger_box 的 !pt 分支理应清，但：
-	 *   · render_box_into 的 sig 去重可能保留旧 DOM；
-	 *   · 后续面板 claim 失败不清 DOM。
-	 * 这里在【所有 update 之后】做最后一次判定：
-	 * view 里没有任何战斗/响应/委托挂起时，若 #ask_box 还开着就强制收起。
-	 */
-	if (view && !view.pending_trigger && !view.response_choice && !view.pending_battle &&
-		!view.pending_econ && !view.pending_status_ask && !view.pending_armed_delegate &&
-		!view.armed_offer && !view.su_build_delegate && !view.pending_theater &&
-		!view.pending_script && !view.pending_event_step) {
-		const _ab = document.getElementById('ask_box')
-		if (_ab && !_ab.classList.contains('hide') && /响应卡结算顺序/.test(_ab.innerText)) {
-			resp_ui = null
-			resp_ui_sig = null
-			ask_state = null
-			render_ask_box(null, null, null)
-		}
-	}
 }
 
 /*
@@ -9738,20 +9716,8 @@ function update_pending_trigger_box() {
 	if (!pt) {
 		resp_ui = null
 		resp_ui_sig = null
-		/*
-		 * 【2026-11-29 修·无条件清】旧实现只在 ask_state.kind === 'response'/
-		 * 'response_order' 时才 render_ask_box(null)。若 ask_state 已被别的
-		 * 面板覆盖（或为 null 但 DOM 还留着旧排序框），就不清 ——
-		 * 表现为"全部跳过后服务端执行了，排序窗口还在，要硬刷新"。
-		 * 这里改为：只要 DOM 里还留着响应类窗口，无条件清。
-		 */
-		const _kind = ask_state && ask_state.kind
-		const _isRespKind = _kind === 'response' || _kind === 'response_order'
-		const _ab = document.getElementById('ask_box')
-		const _domResp = _ab && !_ab.classList.contains('hide') &&
-			/响应卡结算顺序|响应卡等待决定|响应卡发动/.test(_ab.innerText)
-		if (_isRespKind || _domResp) {
-			if (_isRespKind) ask_state = null
+		if (ask_state && (ask_state.kind === 'response' || ask_state.kind === 'response_order')) {
+			ask_state = null
 			render_ask_box(null, null, null)
 		}
 		return
