@@ -9821,6 +9821,11 @@ function update_pending_trigger_box() {
 	 *   再 append 排序表格与按钮。
 	 * 这样清理时 sig 从「排序框签名」变为 'NULL\x01\x01'，能正常收起。
 	 * 玩家看到的文案与 DOM 结构不变。
+	 *
+	 * 【2026-11-29 补·重复弹窗】render_box_into 在 sig 相同会跳过重建（不清 DOM），
+	 * 但动态表格/按钮每次都 appendChild —— 每次 state 回包会调本函数两次
+	 * （主循环 L1146 + update_map 末尾兜底 L312），于是排序框叠加成两份。
+	 * 故把动态部分收进专属子容器，每次渲染前先移除旧容器。
 	 */
 	render_ask_box(
 		'响应卡结算顺序（请排序后确认）',
@@ -9830,7 +9835,12 @@ function update_pending_trigger_box() {
 	)
 	const box = document.getElementById('ask_box')
 	if (!box) return
-	const list = document.createElement('div'); list.style.margin = '6px 0'; box.appendChild(list)
+	const oldExtra = box.querySelector('#resp_sort_extra')
+	if (oldExtra) oldExtra.remove()
+	const extra = document.createElement('div')
+	extra.id = 'resp_sort_extra'
+	box.appendChild(extra)
+	const list = document.createElement('div'); list.style.margin = '6px 0'; extra.appendChild(list)
 	const byId = {}; for (const c of cands) byId[c.card_id] = c
 	resp_ui.order.forEach((id, i) => {
 		const c = byId[id]; if (!c) return
@@ -9871,7 +9881,7 @@ function update_pending_trigger_box() {
 	skipAll.textContent = '全部跳过'
 	skipAll.onclick = () => send_action('pass_response', { all: true })
 	btnRow.appendChild(skipAll)
-	box.appendChild(btnRow)
+	extra.appendChild(btnRow)
 }
 
 /*

@@ -82,6 +82,32 @@ if (ask_state && kind === 'response'/'response_order') {
 
 见 `ask-box-preemption.md` 与事故 2（`6971b2a`）。
 
+### 根因 D（方案 A 的副作用，已修）：sig 去重 + 无条件 appendChild = 重复弹窗
+
+方案 A 把标题/tip 交给 `render_ask_box`，但**动态表格与按钮仍 `appendChild`**。
+`render_box_into` 在 sig 相同会 `return`（不清 DOM），于是每次调用都再追加一份表格：
+
+```
+第 1 次：sig 变化 → innerHTML='' → 写标题+tip → append 表格/按钮（第 1 份）
+第 2 次：sig 相同 → return（DOM 没清）      → append 表格/按钮（第 2 份）
+```
+
+每次 `MESSAGE state` 会调 `update_pending_trigger_box()` **两次**
+（主循环 L1146 + `update_map` 末尾兜底 L312），所以排序框必然叠加成两份
+（截图里中间与左下各一个）。
+
+对照 `response_choice` 卡片网格（L9196）用 `rc_card_grid_key` 守卫避免重复；
+排序框原先没有这个守卫。
+
+**修法**：动态部分收进专属子容器 `#resp_sort_extra`，每次渲染前
+`box.querySelector('#resp_sort_extra')?.remove()` 再新建并 append。
+标题/tip 仍由 `render_box_into` 用 sig 去重（不闪、sig 已登记），
+动态部分每次重建（不叠加）。
+
+> 教训：**「用 `render_ask_box` 打底 + 继续 appendChild」不是免费的**。
+> 只要面板有动态 DOM，就必须自己管理去重（专属容器或 key 守卫），
+> 否则 sig 去重会让 append 叠加。
+
 ---
 
 ## 二、同类面板范围（已全量盘点）
@@ -196,6 +222,7 @@ return { cls: b.className, text: b.innerText, sig: _box_last_sig['ask_box'] }
 |---|---|---|---|---|
 | 1 | 多响应排序点「全部跳过」，服务端执行但窗口残留 | 排序框手写 DOM 绕过 `render_box_into`，`_box_last_sig` 停在 `'NULL\x01\x01'`，清理时 sig 撞车被去重跳过 | **方案 A**：排序框改用 `render_ask_box(title, tip, [])` 登记 sig，再 append 表格/按钮（与 9196 同款） | 当前 |
 | 1a | （误判尝试，已回退） | 曾以为「提交型按钮不清本地状态」「ask_state 被抢占」「DOM 文本判定」 | 全部回退 | `ebdb0cc`→回退 `6d0b4e5` |
+| 1b | 方案 A 后排序框**重复两份**（截图：中间 + 左下） | 标题走 `render_ask_box` 后 sig 去重不清 DOM，动态表格/按钮每次仍 `appendChild`；每帧调本函数 2 次 → 叠加 | 动态部分收进 `#resp_sort_extra`，每次渲染前移除旧容器 | 当前 |
 | 2 | 德国西墙 guard 窗口不显示（两个视角都无） | `update_su_build_box`（摩尔曼斯克委托）在 `update_pending_battle_box` 之后 claim ask_box，覆盖 guard | `claim_ask_box` 加优先级守卫 + 委托框 claim 失败即 return + 循环末尾重确认 guard | `6971b2a`（保留） |
 | 3 | 响应卡发动按钮「闪一下就没了」（旧） | 17732 借用框无 `render_ask_box(null)` 兜底 | `update_map` 末尾兜底重绘 | 见 `ask-box-preemption.md` |
 
@@ -208,7 +235,9 @@ return { cls: b.className, text: b.innerText, sig: _box_last_sig['ask_box'] }
 - [ ] 该分支是否**完全绕过** `render_box_into`？查 `getElementById('ask_box')` + `innerHTML=''`
 - [ ] 改成 `render_ask_box(title, tip, [])` 打底（**`options=[]` + 有标题 = 信息框，照常显示**，见 `render_box_into` 6341-6348 注释）
 - [ ] 再 `appendChild` 表格/按钮，与 `play.js:9196` 的 `response_choice` 结构一致
+- [ ] **动态 DOM 用专属子容器**，每次渲染前移除旧容器（否则 sig 去重会让 append 叠加）
 - [ ] 验证 `_box_last_sig['ask_box']` 渲染后是**面板签名**而非 `'NULL\x01\x01'`
+- [ ] 验证**连续调用 ≥3 次**后表格/按钮仍只有 1 份（每帧本函数会被调 2 次）
 - [ ] 验证 `pt=null` 后 `cls='hide'`、`text=''`
 - [ ] 验证按钮仍可点、`send_action` 参数不变
 
