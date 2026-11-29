@@ -9772,7 +9772,13 @@ function update_pending_trigger_box() {
 		const needPick = isArm && myHand.length > 0
 
 		const onTrigger = () => {
-			if (!needPick) { send_action('trigger_response', {}); return }
+			if (!needPick) {
+				/* 提交后立即清窗，避免 view 回包慢/未触发时旧框残留 */
+				ask_state = null
+				render_ask_box(null, null, null)
+				send_action('trigger_response', {})
+				return
+			}
 			effect_cost_discard_sel = {
 				need: 1,
 				picked: [],
@@ -9795,7 +9801,13 @@ function update_pending_trigger_box() {
 				cls: 'primary',
 				onClick: onTrigger,
 			},
-			{ label: '不发动', cls: '', onClick: () => send_action('pass_response', {}) },
+			{
+				label: '不发动', cls: '', onClick: () => {
+					ask_state = null
+					render_ask_box(null, null, null)
+					send_action('pass_response', {})
+				},
+			},
 		])
 		return
 	}
@@ -9852,12 +9864,29 @@ function update_pending_trigger_box() {
 	const btnRow = document.createElement('div'); btnRow.style.cssText = 'margin-top:8px;display:flex;gap:8px'
 	const okB = document.createElement('button'); okB.className = 'action primary'
 	okB.textContent = '确认顺序'
-	okB.onclick = () => send_action('response_confirm', {})
+	okB.onclick = () => {
+		/*
+		 * 【2026-11-29 修】提交后立即清本面板，不等 view 回包。
+		 * 否则服务端已执行、view 也可能已更新，但 resp_ui_sig 相同导致
+		 * 旧 DOM 残留（表现为"点了全部跳过，窗口还在，要硬刷新"）。
+		 */
+		resp_ui = null
+		resp_ui_sig = null
+		ask_state = null
+		render_ask_box(null, null, null)
+		send_action('response_confirm', {})
+	}
 	btnRow.appendChild(okB)
 	/* 逃生口：整组一起放弃（pass_response all:true，服务端整组丢弃） */
 	const skipAll = document.createElement('button'); skipAll.className = 'action'
 	skipAll.textContent = '全部跳过'
-	skipAll.onclick = () => send_action('pass_response', { all: true })
+	skipAll.onclick = () => {
+		resp_ui = null
+		resp_ui_sig = null
+		ask_state = null
+		render_ask_box(null, null, null)
+		send_action('pass_response', { all: true })
+	}
 	btnRow.appendChild(skipAll)
 	box.appendChild(btnRow)
 }
