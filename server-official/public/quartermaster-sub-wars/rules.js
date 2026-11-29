@@ -9215,7 +9215,18 @@ function apply_status_ongoing(game, card_id, nation) {
 		for (const r of (og.spaces || [])) {
 		const sp = space_id(r.space)
 		if (sp == null) continue
+		/*
+		 * 【2026-11-29 修·17840 焦土作战】
+		 * r.only 表示保留对该国的补给：焦土后<乌克兰>【仍然对该国是补给点】，
+		 * 只是不再给其它国家提供补给（参考 15345 塞内加尔步兵团的 only 写法）。
+		 * 旧实现无条件 remove_supply_point(null) 把苏联自己的补给也删了 ——
+		 * 结果是"焦土后苏联也没补给"，与牌面和玩家口径都不符。
+		 */
 		remove_supply_point(game, sp, null)
+		if (r.only) {
+			/* 重新加回"仅对该国"的国家维度补给点（15345 同款口径） */
+			add_supply_point(game, sp, r.only)
+		}
 		/*
 		 * 【2026-10-25 阶段 1】通道 ③ -> 统一 ops：
 		 * delta 为负（减标记，不筛选），only 落在地点级（现有 + 此后）。
@@ -9224,8 +9235,9 @@ function apply_status_ongoing(game, card_id, nation) {
 			space: sp, delta: -(r.markers || 0), only: r.only || null,
 		}])
 			lines.push(data.name_of(sp) + ' 移除补给点' +
+				(r.only ? '（仍仅对' + r.only + '提供补给）' : '') +
 				(r.markers ? ' 并减少 ' + r.markers + ' 个计分标记' : '') +
-				(r.only ? '（剩余标记仅对' + r.only + '有效）' : ''))
+				(r.only ? '；剩余标记仅对' + r.only + '有效' : ''))
 			refresh(game)
 		}
 	}
