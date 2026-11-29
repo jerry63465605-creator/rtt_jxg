@@ -1215,6 +1215,13 @@ function update_phase_buttons() {
 	 *   （原 update_deck_inspect_box 与其并存会双弹框，已删除）。
 	 */
 	update_pending_echo_box()
+	/*
+	 * 【2026-11-29 修·guard 被委托面板覆盖】
+	 * 委托类面板（摩尔曼斯克运输船队等）在本函数后半段 claim ask_box，
+	 * 会把前面 update_pending_battle_box 弹出的西墙 guard 窗口盖掉。
+	 * 战斗询问优先级最高 —— 循环末尾再确认一次，确保 guard 面板是最终显示。
+	 */
+	if (view && view.pending_battle) update_pending_battle_box()
 }
 
 /* 出牌阶段②：进入"弃 1 张手牌"模式（再点手牌即弃置） */
@@ -2122,7 +2129,7 @@ function update_su_build_box() {
 		if (typeof clear_target_highlight === 'function') clear_target_highlight()
 		return
 	}
-	claim_ask_box('su_build_delegate')
+	if (!claim_ask_box('su_build_delegate')) return
 	if (dg.waiting_for) {
 		render_ask_box('摩尔曼斯克运输船队：等待【' + dg.waiting_for + '】建设',
 			'美国打出《摩尔曼斯克运输船队》，让权【' + dg.waiting_for + '】在<罗斯>征召1支陆军并建设1支陆军。', [])
@@ -6385,7 +6392,21 @@ function render_ask_box(title, text, options) {
  * 约定：任何「每帧渲染、由 view 字段驱动」的提示框都必须走这一对，不得再手写判断。
  */
 function claim_ask_box(kind) {
+	/*
+	 * 【2026-11-29 修·guard 被委托面板覆盖】
+	 * pending_battle 存在时，战斗询问（guard/defend/counter/…）优先级最高。
+	 * 委托类面板（su_build_delegate / us_china_build / it_delegate …）
+	 * 在主刷新循环里排在 update_pending_battle_box 之后，旧实现无条件
+	 * claim + render，把刚弹出来的西墙 guard 窗口覆盖了
+	 * （game 14：摩尔曼斯克运输船队 waiting_for 挂起 + 德国西墙 guard 同时存在）。
+	 * 这里统一拦一道：有 pending_battle 时，非战斗类面板不占用 ask_box。
+	 */
+	const battleKinds = ['guard', 'defend', 'counter', 'retreat', 'kv2', 'kv2_ask',
+		'su_step_back', 'response', 'response_order', 'response_choice']
+	const pb = (typeof view !== 'undefined' && view && view.pending_battle)
+	if (pb && battleKinds.indexOf(kind) < 0) return false
 	ask_state = { kind: kind }
+	return true
 }
 
 function clear_own_ask_box(kind) {
