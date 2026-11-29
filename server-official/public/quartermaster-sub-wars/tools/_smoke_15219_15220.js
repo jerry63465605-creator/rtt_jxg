@@ -180,5 +180,46 @@ console.log('\n=== B2. 正向：日本 15416《潜艇支援太平洋诸岛》（
 	ok('轴心 +1 分（15416 无海军 -> 0，狼群 +1）', (r.score.axis - ax0) === 1, 'd=' + (r.score.axis - ax0))
 }
 
+/*
+ * C. 【2026-11-29 玩家口径】「<X>或相邻地区」改【阵营视角连通】
+ *    15219/15220/15218 从 adjacent:true（几何邻接）换成 side:AXIS（get_connections），
+ *    因此经海峡相连的地区也要计入。
+ *
+ *    北海(17) ↔ 波罗的海(8) 之间是「北欧」海峡，默认 def='axis'；
+ *    该海峡的控制器 = 北欧格上有部队时取该部队阵营，否则用默认值。
+ *    所以：北欧放着德国陆军 -> 轴心连通 -> 波罗的海的德国陆军计入；
+ *          北欧放着英国陆军 -> 同盟控制 -> 轴心不连通 -> 不计入。
+ *    （波罗的海在 data.spaces[北海].connections 里【没有】，只能靠海峡。）
+ */
+console.log('\n=== C. 15219：相邻改阵营视角连通，海峡对端计入 ===')
+{
+	const BALTIC = I.data.id_of('波罗的海')
+	const g = base('德国', '15219#1')
+	clearNear(g, '北海')
+	for (const p in g.location)
+		if (g.location[p] === BALTIC || g.location[p] === NORTH) delete g.location[p]
+	put(g, 'p1', '德国', 'army', NORTH)     // 北欧：既是邻接，也决定海峡归轴心
+	put(g, 'p2', '德国', 'army', BALTIC)    // 波罗的海：只靠海峡连通
+	/* 摆完棋子必须重算阵营连通快照：get_connections 读 game.limited_connections，
+	 * 不重算会沿用旧控制者（真实对局由 action 入口的 refresh 负责这一步）。 */
+	g.limited_connections = I.compute_connections(g)
+	const r = rules.action(g, 'Axis', 'play_card', { card: '15219#1', target: '英国' })
+	ok('海峡归轴心 -> 波罗的海的德国陆军计入（k=2）',
+		r.log.some(l => /有 2 支德国部队/.test(l)), JSON.stringify(r.log.slice(-1)))
+}
+{
+	const BALTIC = I.data.id_of('波罗的海')
+	const g = base('德国', '15219#1')
+	clearNear(g, '北海')
+	for (const p in g.location)
+		if (g.location[p] === BALTIC || g.location[p] === NORTH) delete g.location[p]
+	put(g, 'p1', '英国', 'army', NORTH)     // 北欧被同盟控制 -> 海峡归同盟
+	put(g, 'p2', '德国', 'army', BALTIC)
+	g.limited_connections = I.compute_connections(g)
+	const r = rules.action(g, 'Axis', 'play_card', { card: '15219#1', target: '英国' })
+	ok('海峡归同盟 -> 波罗的海的德国陆军不计（无效果）',
+		r.log.some(l => /无德国部队/.test(l)), JSON.stringify(r.log.slice(-1)))
+}
+
 console.log('\n' + (fail === 0 ? 'ALL PASS' : fail + ' FAIL'))
 process.exitCode = fail ? 1 : 0

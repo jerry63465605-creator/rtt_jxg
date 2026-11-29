@@ -1867,9 +1867,15 @@ const ECON_CARDS = {
 			 * 卡面「每有1支【友方国家】陆军」= 轴心阵营（德国/意大利/日本）的陆军，
 			 * 敌方陆军不算（2026-10-22 修复：旧实现把英美苏陆军也数了进去）。
 			 */
-			/* 卡面「<印度洋>【相邻地区】每有 1 支友方国家陆军」—— 不含本格 */
+			/*
+			 * 卡面「<印度洋>【相邻地区】每有 1 支友方国家陆军」—— 不含本格。
+			 *
+			 * 【2026-11-29 玩家口径】"相邻"按【阵营视角连通】算（side: AXIS），
+			 * 即走 get_connections：含海峡连通与受限连接，而不是只认地图原始连线。
+			 * 与 15219/15220 同口径（这三张原本都用 adjacent:true 的几何邻接）。
+			 */
 			const k = count_pieces(game, {
-				space: '印度洋', adjacent: true, excludeSelf: true,
+				space: '印度洋', side: AXIS, excludeSelf: true,
 				types: ['army'], faction: AXIS,
 			})
 			if (!k) return { ok: true, desc: '印度洋相邻地区无友方国家陆军，无效果' }
@@ -1883,8 +1889,14 @@ const ECON_CARDS = {
 		targets: ['英国'],
 		run(game, actor, target) {
 			/* 卡面「每有1支【德国部队】」：必须按国别过滤（2026-10-22 修复） */
+			/*
+			 * 【2026-11-29 玩家口径】「<北海>或相邻地区」按【阵营视角连通】算
+			 * （side: AXIS = get_connections，含海峡/受限连接）。
+			 * 旧实现 adjacent:true 只认 data.spaces[].connections 的原始连线，
+			 * 经丹麦海峡相邻的波罗的海德国部队会被漏掉（实测只数到 2 支）。
+			 */
 			const k = count_pieces(game, {
-				space: '北海', adjacent: true, types: ['army', 'navy', 'air'], nation: '德国',
+				space: '北海', side: AXIS, types: ['army', 'navy', 'air'], nation: '德国',
 			})
 			if (!k) return { ok: true, desc: '北海及相邻地区无德国部队，无效果' }
 			const lost = attrition_passive(game, target, k)
@@ -1897,8 +1909,9 @@ const ECON_CARDS = {
 		targets: ['苏联'],
 		run(game, actor, target) {
 			/* 卡面「每有1支【德国部队】」：必须按国别过滤（2026-10-22 修复） */
+			/* 【2026-11-29 玩家口径】「<北欧>或相邻地区」同 15219，改阵营视角连通（含海峡） */
 			const k = count_pieces(game, {
-				space: '北欧', adjacent: true, types: ['army', 'navy', 'air'], nation: '德国',
+				space: '北欧', side: AXIS, types: ['army', 'navy', 'air'], nation: '德国',
 			})
 			if (!k) return { ok: true, desc: '北欧及相邻地区无德国部队，无效果' }
 			const lost = attrition_passive(game, target, k)
@@ -3914,11 +3927,15 @@ function railroad_recall(game, who, timing) {
 						data.name_of(nb) + '（相邻有本国海军）')
 				} else {
 					game.log.push('【' + who + '】' + data.name_of(sp) + ' 的空军没有相邻本国海军，随陆军一起被消灭')
-					remove_piece(game, who, air)
+					/* 【2026-11-29 玩家口径】收回流程不触发「被移除」响应（同下方陆军） */
+					remove_piece(game, who, air, { no_responses: true })
 				}
 			}
 		}
-		remove_piece(game, who, p); n++
+		/* 【2026-11-29 玩家口径】收回 = 拿回手里重建，不是"被移除"——
+		 * 不派发 piece_removed 窗口，苏联 17831/17832/17833 等响应卡不会被弹出。
+		 * 15228《高速公路》与 17827《西伯利亚大铁路》共用本 helper，两者一起生效。 */
+		remove_piece(game, who, p, { no_responses: true }); n++
 	}
 	if (n === 0)
 		return { ok: true, pending: false, total: 0, desc: '无' + who + '陆军可收回' }
@@ -5827,7 +5844,27 @@ const STATUS_EFFECTS = {
 	},
 
 	'6601': {
-		ongoing: { kind: 'marker_if_controlled', space: '德国', require: ['西欧', '德国', '东欧'], markers: 1,
+		/*
+		 * 【2026-11-29 玩家口径】
+		 *   ① 卡面写「被【友方】控制」→ require_faction:true，按阵营算（意军算数）；
+		 *   ② 前置不满足时【禁止打出】（can_play 在 play_status_card_impl 里校验），
+		 *      不再"打出去占名额、才发现标记没加"。
+		 */
+		can_play(game, nation) {
+			const fa = faction_of_nation(nation)
+			const miss = ['西欧', '德国', '东欧'].filter(nm => {
+				const sp = space_id(nm)
+				return sp == null || !has_pieces(game, { space: sp, faction: fa })
+			})
+			if (miss.length)
+				return {
+					ok: false,
+					reason: '<' + miss.join('><') + '> 未被友方控制，不能打出《大德意志帝国》',
+				}
+			return { ok: true }
+		},
+		ongoing: { kind: 'marker_if_controlled', space: '德国', require: ['西欧', '德国', '东欧'],
+			require_faction: true, markers: 1,
 			desc: '打出时若<西欧><德国><东欧>被友方控制，<德国>增加1个计分标记' },
 		auto: { phase: 'scoring', trigger_nation: '德国', kind: 'run',
 			run(game, nation) { return has_pieces(game, { space: '东欧', types: ['army'], nation: '德国' }) ? 1 : 0 },
@@ -9263,6 +9300,9 @@ function apply_status_ongoing(game, card_id, nation) {
 			const ml = apply_marker_ops(game, [{
 				space: sp, delta: og.markers || 1,
 				require: og.require || [], require_nation: og.require_nation || '德国',
+				/* 【2026-11-29】透传阵营口径（6601「被友方控制」）——
+				 * 漏传会退回上面的 require_nation 默认值（只认德军）。 */
+				require_faction: og.require_faction || null,
 			}])
 			/* 执行器已给出"未满足条件"的说明；满足时补一句成功文案 */
 			if (!ml.length)
@@ -17899,7 +17939,15 @@ const RESPONSE_EFFECTS = {
 		name: '战舰修理', actor: '日本',
 		trigger: {
 			on: 'piece_removed',
-			filter: (g, ctx) => ctx.piece_nation === '日本' && ctx.piece_type === 'navy',
+			/*
+			 * 【2026-11-29 玩家口径】卡面写的是「【补给状态】的日本海军被移除时」，
+			 * 因此必须限定 ctx.was_supplied —— 被移除前一刻处于补给状态的才救得回来。
+			 * ctx.was_supplied 由各移除点（断补 / 经济战 / eliminate / 战斗 / 抵消）
+			 * 在【删除 location 之前】用 compute_supply().in_supply 算好；
+			 * 断补移除那条路径本身必然为 false，正好对应"断补死了不能自救"。
+			 */
+			filter: (g, ctx) => ctx.piece_nation === '日本' && ctx.piece_type === 'navy' &&
+				!!ctx.was_supplied,
 		},
 	},
 	'15437': {
@@ -26767,8 +26815,16 @@ function prepare_remove_ask(game, nation) {
 	return game.pending_ask
 }
 
-/* 本国回合内：收回 1 支本国部队（回到棋子池，可被再次建设） */
-function remove_piece(game, nation, piece) {
+/*
+ * 本国回合内：收回 1 支本国部队（回到棋子池，可被再次建设）。
+ *
+ * opt.no_responses（2026-11-29）：【主动收回】语义下不派发「被移除」窗口。
+ *   用于 15228 高速公路 / 17827 西伯利亚大铁路的 railroad_recall ——
+ *   玩家口径：收回是把部队拿回手里重建，不是"被移除"，
+ *   因此 17831/17832/17833 这类「陆军被移除时」的响应卡不该被弹出。
+ *   默认不传 = 保持旧行为（玩家主动 remove_piece 等路径照常发窗口）。
+ */
+function remove_piece(game, nation, piece, opt) {
 	if (game.location[piece] == null)
 		return { ok: false, reason: '该部队不在版图上' }
 	if (game.piece_nation[piece] !== nation)
@@ -26788,10 +26844,13 @@ function remove_piece(game, nation, piece) {
 		piece_nation: pNation, piece_type: pType, space: loc, reason: 'supply',
 		was_supplied: pSupplied,
 	}
-	request_responses(game, 'piece_removed', ctx, false)
-	/* 15311 马奇诺防线：增强卡 armed 的 piece_removed 触发 */
-	try { offer_armed_piece_removed(game, ctx) }
-	catch (e) { game.log.push('arm piece_removed(recall) 错误：' + e.message) }
+	/* 【2026-11-29】主动收回不派发「被移除」窗口（见函数头 opt.no_responses 说明） */
+	if (!(opt && opt.no_responses)) {
+		request_responses(game, 'piece_removed', ctx, false)
+		/* 15311 马奇诺防线：增强卡 armed 的 piece_removed 触发 */
+		try { offer_armed_piece_removed(game, ctx) }
+		catch (e) { game.log.push('arm piece_removed(recall) 错误：' + e.message) }
+	}
 	return {
 		ok: true,
 		desc: '收回 ' + piece_type_zh(pType) +
@@ -27603,12 +27662,29 @@ function apply_marker_ops(game, ops, ctx) {
 		/* 前置：require 里的地区须全部被指定国控制（6601 大德意志帝国） */
 		if (op.require && op.require.length) {
 			const who = op.require_nation || (ctx && ctx.nation) || game.current_nation
+			/*
+			 * 【2026-11-29 玩家口径】"被友方控制"按【阵营】算，不是只认本国。
+			 *   6601《大德意志帝国》卡面写的是「被【友方】控制」，
+			 *   旧实现回落到 ctx.nation（德国）→ 意大利部队占着西欧也不算，
+			 *   与卡面不符。
+			 * op.require_faction:
+			 *   true      -> 取 who 的阵营（推荐，不硬编码 axis/allies）
+			 *   'axis' 等 -> 显式指定阵营
+			 *   缺省      -> 保持旧的"仅该国部队"口径（其它卡行为不变）
+			 */
+			const fa = op.require_faction === true
+				? faction_of_nation(who)
+				: (op.require_faction || null)
 			const okAll = op.require.every(s => {
 				const rs = space_id(s)
-				return rs != null && has_pieces(game, { space: rs, nation: who })
+				if (rs == null) return false
+				return fa
+					? has_pieces(game, { space: rs, faction: fa })
+					: has_pieces(game, { space: rs, nation: who })
 			})
 			if (!okAll) {
-				lines.push(data.name_of(sp) + ' 的前置地区未全部被' + (who || '？') + '控制，未改标记')
+				lines.push(data.name_of(sp) + ' 的前置地区未全部被' +
+					(fa ? '友军' : (who || '？')) + '控制，未改标记')
 				continue
 			}
 		}
@@ -33128,6 +33204,24 @@ function play_status_card_impl(game, nation, card_id) {
 	const c = inst_card(card_id)
 	const hi = (game.hands[nation] || []).indexOf(card_id)
 	if (hi < 0) return { ok: false, reason: '手牌中没有《' + (c ? c.name : card_id) + '》' }
+	/*
+	 * 【2026-11-29 玩家口径】状态卡的【打出前置条件】。
+	 *
+	 * 有些状态卡卡面写"<A><B>被友方控制【可打出】"（6601 大德意志帝国）——
+	 * 条件不满足时应当【打不出去】，而不是打出去占了出牌名额、置桌后
+	 * 才在 apply_status_ongoing 的日志里写"未满足条件、未改标记"。
+	 *
+	 * 校验必须放在 splice 之前：失败时牌要留在手里。
+	 * STATUS_EFFECTS[face].can_play(game, nation) -> { ok, reason }
+	 * 未声明 can_play 的卡行为完全不变。
+	 */
+	const _cfg0 = status_config_of(card_id)
+	if (_cfg0 && typeof _cfg0.can_play === 'function') {
+		let _chk = null
+		try { _chk = _cfg0.can_play(game, nation) } catch (e) { _chk = { ok: false, reason: e.message } }
+		if (!_chk || !_chk.ok)
+			return { ok: false, reason: (_chk && _chk.reason) || '前置条件不满足，不能打出《' + (c ? c.name : card_id) + '》' }
+	}
 	game.hands[nation].splice(hi, 1)
 	game.table[nation] = game.table[nation] || []
 	game.table[nation].push(card_id)
@@ -39720,6 +39814,21 @@ function do_action(state, current, action, arg) {
 		action !== 'use_armed_offer' && action !== 'skip_armed_offer' &&
 		/* 【2026-10-20】17529 委托建设预算的收尾入口必须放行，否则玩家点不了「结束预算」 */
 		action !== 'finish_su_build_budget' &&
+		/*
+		 * 【2026-11-29 死锁修复】建设会派发 request_responses('build')，
+		 * 敌方响应卡（17731《不可思议行动》、15331《国士警卫队》等）此时已压栈。
+		 *
+		 * 与紧邻的 pending_theater 守卫（上面那一段）同款：必须放行响应栈表态。
+		 * 漏放行的后果实测（17529 美国船队 → 让权苏联建设预算 → 建陆军触发 17731）：
+		 *   · build_actions 走响应栈分支，轴心侧的 view.actions 里【有】trigger_response
+		 *     —— 客户端正常显示"发动/不发动"弹窗；
+		 *   · 但本守卫把它吞掉，只往日志写「高速公路结算中…」，帧原地不动；
+		 *   · 苏联侧 17846《坦克运输》因"响应窗口未决"恒 ready=false（配给优先）。
+		 *   → 双方都没有能推进的动作 = 卡死。
+		 */
+		action !== 'trigger_response' && action !== 'pass_response' &&
+		action !== 'resolve_response_choice' && action !== 'response_reorder' &&
+		action !== 'response_confirm' &&
 		!(arg && arg.__debug) && !String(action).startsWith('debug_')) {
 		game.log.push('高速公路结算中：请依次在地图上选择建设位置（剩余 ' +
 			game.pending_autobahn.remaining + ' 次）')
