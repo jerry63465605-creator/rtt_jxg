@@ -25520,8 +25520,18 @@ function air_host_check(game, nation, space) {
 	 * 成功时也要带 reason —— 调用方（build_piece / resolve_basic_card）
 	 * 会把 reason 拼进 desc，缺失会显示成"（undefined）"。
 	 * 见 docs/pitfalls.md：返回值要补齐调用方会用到的字段。
+	 *
+	 * 【2026-11-30】带出 hosts（本格补给中的本国陆/海军实例 id）：
+	 * 供 basic_targets 部署空军时把【载体部队】下发给客户端 —— 玩家点
+	 * 有部队的格子时容易点到单位本身，客户端需要 pieces 候选才能把
+	 * "点单位" 翻译成 "部署到该单位所在格"（play.js:12507 现成分支）。
+	 * 不另写遍历：合法性判据仍只有 air_host_check 这一处。
 	 */
-	return { ok: true, reason: '依托同格陆/海军' }
+	return {
+		ok: true,
+		reason: '依托同格陆/海军',
+		hosts: host.filter(p => supNow.in_supply[p]).slice(),
+	}
 }
 
 /*
@@ -25960,6 +25970,23 @@ function battle_initiators(game, nation, space) {
 				const host = air_host_check(game, nation, i)
 				if (!host.ok) continue
 				why = host.reason
+				/*
+				 * 【2026-11-30】把载体部队下发给客户端：玩家点地图时
+				 * 很容易点到单位而不是格子（on_click_piece 会 stopPropagation）。
+				 * 客户端 pending_targets.pieces 命中单位后，
+				 * 走 play.js:12507 现成分支，用 p.space 提交 —— 与点格子等价。
+				 * 元素形状照抄战斗分支的 pieces.push（见下方 25957 附近）。
+				 * 只放 air_host_check 认定的【补给中】载体，不放同格的敌方或空军。
+				 */
+				for (const hp of (host.hosts || [])) {
+					pieces.push({
+						id: hp,
+						name: piece_type_zh(game.piece_type[hp]),
+						nation: game.piece_nation[hp],
+						type: game.piece_type[hp],
+						space: i, space_name: data.name_of(i),
+					})
+				}
 			} else {
 				const chk = can_build_at(game, nation, i, buildType)
 				if (!chk.ok) continue
