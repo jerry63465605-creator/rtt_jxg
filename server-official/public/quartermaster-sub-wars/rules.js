@@ -6861,7 +6861,31 @@ function resolve_su_far_east_delegate(game, arg) {
 		return
 	}
 	game.log.push('【远东方面军】苏联在' + data.name_of(Number(tgt)) + '建设陆军')
+	/*
+	 * 【2026-11-30】手动归还（仿 17529 船队「结束预算」）：
+	 * 建设后【不】立即归还 —— 保留让权，让玩家先发动苏联的 after_build_army
+	 * 状态卡（17901/17843/17846…）及其引发的战斗，再点「结束远东方面军」归还。
+	 * 牌面只建设 1 支，故标记 done 并清候选，客户端不再高亮。
+	 */
+	dg.step = 'done'
+	dg.candidates = []
+	game.log.push('【远东方面军】可发动本国状态卡，完成后点「结束远东方面军」归还操作权')
+	refresh(game)
+}
+
+/*
+ * 【2026-11-30】18009 收尾：玩家点「结束远东方面军」才归还（仿 finish_su_build_budget）。
+ */
+function finish_far_east_delegate(game) {
+	const dg = game.su_far_east_delegate
+	if (!dg) {
+		game.log.push('当前没有待结束的《远东方面军》委托')
+		return game
+	}
+	const ret = dg.return_nation || '苏联'
 	game.su_far_east_delegate = null
+	game.current_nation = ret
+	game.log.push('【远东方面军】委托结束，归还操作权给【' + ret + '】')
 	reconcile_handoff(game, 'armed_delegate')
 	refresh(game)
 }
@@ -30251,6 +30275,7 @@ exports.view = function (state, current) {
 			return {
 				step: dg.step,
 				base: dg.base,
+				done: dg.step === 'done',
 				candidates: isSU ? (dg.candidates || []).map(nb => ({
 					id: Number(nb), name: data.name_of(Number(nb)),
 				})) : [],
@@ -32990,9 +33015,18 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 		acts.uk_enigma_skip = 1
 	}
 
-	/* 16304 中国远征军：让权美国期间，仅美国可选地区（追加而非替换，避免死锁） */
+	/* 18009 远东方面军：让权苏联期间，保留状态卡发动权 + 收尾按钮（仿 17529 船队） */
 	if (game.su_far_east_delegate && faction_of_nation('苏联') === side) {
 		acts.resolve_far_east_delegate = 1
+		acts.finish_far_east_delegate = 1
+		/* 建设后发动苏联 after_build_army 状态卡（及其引发的战斗）——不登记会白名单死锁 */
+		Object.assign(acts, register_status_actions(game, side, { log: 1 }))
+		acts.use_armed_offer = 1
+		acts.skip_armed_offer = 1
+	}
+	/* 16304 中国远征军：让权美国期间，仅美国可选地区（追加而非替换，避免死锁） */
+	if (game.us_china_delegate && faction_of_nation('美国') === side) {
+		acts.resolve_china_delegate = 1
 	}
 	if (game.us_china_delegate && faction_of_nation('美国') === side) {
 		acts.resolve_china_delegate = 1
@@ -40620,6 +40654,14 @@ function do_action(state, current, action, arg) {
 		resolve_su_far_east_delegate(game, arg || {})
 		return game
 	}
+	if (action === 'finish_far_east_delegate') {
+		if (faction_of_nation('苏联') !== side) {
+			game.log.push('只有苏联能结束远东方面军委托')
+			return game
+		}
+		finish_far_east_delegate(game)
+		return game
+	}
 	if (action === 'resolve_china_delegate') return action_resolve_china_delegate(game, side, current, arg)
 
 	if (action === 'resolve_uk_build_delegate') return action_resolve_uk_build_delegate(game, side, current, arg)
@@ -41757,6 +41799,7 @@ if (typeof module !== 'undefined') {
 		resolve_us_china_delegate,
 		offer_su_far_east_delegate,
 		resolve_su_far_east_delegate,
+		finish_far_east_delegate,
 		/* 【2026-10-10】B 组美国 EVENT 卡：让权英国/苏联建设（挂起委托） */
 		offer_uk_build_delegate,
 		resolve_uk_build_delegate,

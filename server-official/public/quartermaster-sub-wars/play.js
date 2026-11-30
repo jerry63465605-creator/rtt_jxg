@@ -2059,6 +2059,19 @@ function update_su_far_east_box() {
 		return
 	}
 	const cands = dg.candidates || []
+	/*
+	 * 【2026-11-30】建设后（done）保留让权到玩家点「结束」：
+	 * 这段窗口用来发动苏联 after_build_army 状态卡（17901/17843/17846…）
+	 * 及其引发的战斗，仿 17529 船队「结束预算」手动归还。
+	 */
+	if (dg.done) {
+		if (typeof clear_target_highlight === 'function') clear_target_highlight()
+		render_ask_box('远东方面军：建设完成，可发动状态卡',
+			'苏联已在相邻地区建设陆军。可先发动本国状态卡（及其引发的战斗），完成后点「结束」归还操作权。',
+			[{ label: '结束远东方面军（归还操作权）', cls: 'primary',
+			   onClick: () => send_action('finish_far_east_delegate', {}) }])
+		return
+	}
 	if (!cands.length) return
 	highlight_targets({ spaces: cands.map(c => ({ id: c.id, reason: '陆军建设候选' })) })
 	render_ask_box('远东方面军：选择建设地区',
