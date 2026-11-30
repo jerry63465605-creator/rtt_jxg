@@ -28814,6 +28814,15 @@ function on_turn_start(game) {
 		game.log.push('【民主兵工厂】回合已推进，未完成的委托自动收尾')
 		finish_uk_build_delegate(game)
 	}
+	/*
+	 * 【2026-11-30】18009 远东方面军：让权挂起不阻止回合推进，
+	 * 玩家若建设后不点「结束」就过回合，委托会永远挂着（轴心侧看到等待横幅、
+	 * current_nation 停在苏联）。回合边界强制收尾。
+	 */
+	if (game.su_far_east_delegate) {
+		game.log.push('【远东方面军】回合已推进，未完成的委托自动收尾')
+		finish_far_east_delegate(game)
+	}
 	for (const n of ORDER_OF_NATIONS) {
 		init_nation_deck(game, n)
 		if (!game.hands[n].length && !game.discard[n].length) {
@@ -39575,6 +39584,12 @@ function do_action(state, current, action, arg) {
 		 * delegate 也需要，按同一口径加入即可）。
 		 */
 		!!game.us_theater_delegate ||
+		/*
+		 * 【2026-11-30】18009 远东方面军让权委托：与 us_theater_delegate 同款 ——
+		 * 建设后保留委托让玩家发动 after_build_army 状态卡（17901/17843/17846…），
+		 * 若不列入，玩家点这些状态卡时 status_instant 会被入口清掉 -> 窗口消失。
+		 */
+		!!game.su_far_east_delegate ||
 		/*
 		 * 【本体 #10 / B48】★国家技能窗口（national_skill_offer）也是「同一时点」的
 		 * 未决窗口，此前漏列 -> 实测链路：
