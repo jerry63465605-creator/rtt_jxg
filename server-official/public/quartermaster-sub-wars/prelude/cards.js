@@ -192,6 +192,46 @@ const EFFECTS = {
 	},
 
 	/*
+	 * [紧张度+1] 选择 损耗1张前奏牌 或 跳过。打出前奏牌堆顶的牌。获得2分。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   tension +1                 <- 18408 天津事变 seg1
+	 *   choice + options[when/effect] <- 18403 帝国陆军航空队（日本二选一同款）
+	 *   when:{deck_nonempty}       <- checkWhen 现成条件（P.decks[nation]，牌堆空置灰）
+	 *   attrition_prelude 自损     <- 18408 天津事变 seg2 targets:['日本']
+	 *   score +2                   <- 18404 黑龙会 seg1
+	 *   play_prelude_top           <- 现有 op
+	 *
+	 * 口径（用户裁定）：「跳过」= 整段后续都不执行（只付 tension+1）。
+	 * 故把 score/attrition/play_top 全放进【损耗】分支 effect；跳过分支 effect=[]。
+	 * score 提前到 play_prelude_top 之前 —— 后者可能嵌套挂起，
+	 * 放在最后可避免"挂起后后续 op 丢失"（同 18411 的顺序考量）。
+	 */
+	'18002': {
+		name: '反法西斯人民阵线',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{
+				op: 'choice',
+				label: '损耗 1 张前奏牌 或 跳过',
+				options: [
+					{
+						key: 'attrit',
+						label: '损耗 1 张前奏牌（然后打出牌堆顶并获得 2 分）',
+						when: { deck_nonempty: true },
+						effect: [
+							{ op: 'score', n: 2 },
+							{ op: 'attrition_prelude', n: 1, targets: ['苏联'] },
+							{ op: 'play_prelude_top' },
+						],
+					},
+					{ key: 'skip', label: '跳过', effect: [] },
+				],
+			}],
+		},
+	},
+
+	/*
 	 * [紧张度+1] 在<乌克兰>征召陆军。
 	 * [紧张度+2][弃置1张[建设陆军]] 在<巴尔干>征召陆军。
 	 *
