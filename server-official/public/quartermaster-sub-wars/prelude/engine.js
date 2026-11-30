@@ -395,6 +395,35 @@ function endPrelude(game, reason, deps) {
  * 代价分软硬：tension/score 钳位照常结算；弃牌类付不起则整段跳过。
  * ============================================================ */
 
+/*
+ * 【2026-11-30】代价弃牌的候选池 —— payCost 与 canRunSeg 的唯一真相源。
+ * 旧实现两处各算一次：canRunSeg 只看手牌张数，payCost 才按 filter 过滤 ——
+ * 手牌有牌但都不是 [建设陆军] 时，按钮亮着（can=true），点了却挂起空候选框卡死。
+ * 与正式局 cost.filter:'build' 的判定同源（rules.js:35766，17900 八月风暴）。
+ */
+function costDiscardPool(game, nation, c, deps) {
+	const P = game.prelude
+	let pool = c.op === 'discard_hand'
+		? ((game.hands && game.hands[nation]) || []).slice()
+		: ((P && P.hands && P.hands[nation]) || []).slice()
+	if (!c.filter) return pool
+	/* filter:'build' = 卡名 [建设陆军]（不是卡型），照抄正式局 17900 */
+	if (String(c.filter).toLowerCase() === 'build') {
+		return pool.filter(function (id) {
+			const face = String(id).split('#')[0]
+			const cd = deps.cardById ? deps.cardById(face) : null
+			return cd && String(cd.type).toUpperCase() === 'BASIC' && cd.name === '建设陆军'
+		})
+	}
+	/* filter:'response' 等 = 按卡型（15412 / 18404 口径，统一小写） */
+	const want = String(c.filter).toLowerCase()
+	return pool.filter(function (id) {
+		const face = String(id).split('#')[0]
+		const cd = deps.cardById ? deps.cardById(face) : null
+		return cd && String(cd.type).toLowerCase() === want
+	})
+}
+
 /* 硬代价：付不起就让整段不结算 */
 function payCost(game, nation, cost, deps, costCtx) {
 	if (!cost) return { ok: true }
@@ -422,26 +451,8 @@ function payCost(game, nation, cost, deps, costCtx) {
 
 		if (c.op === 'discard_hand' || c.op === 'discard_prelude') {
 			/* 硬代价：付不起 -> 整段跳过 */
-			let pool = c.op === 'discard_hand'
-				? (game.hands[nation] || []).slice()
-				: (P.hands[nation] || []).slice()
-			/*
-			 * 【2026-11-28】filter 参数（18404“弃置1张[响应卡]”）：
-			 * 参照正式局 15412 御前会议的 cost:{discard:1, filter:'response'}，
-			 * 只在正式手牌里按卡型过滤。没有 filter 时行为不变。
-			 */
-			if (c.filter) {
-				/*
-				 * 卡面 filter 写小写（15412 口径 filter:'response'），
-				 * cards.js 的 type 是大写 'RESPONSE' —— 统一转小写再比。
-				 */
-				const want = String(c.filter).toLowerCase()
-				pool = pool.filter(function (id) {
-					const face = String(id).split('#')[0]
-					const cd = deps.cardById ? deps.cardById(face) : null
-					return cd && String(cd.type).toLowerCase() === want
-				})
-			}
+			/* 候选池与 canRunSeg 同源（costDiscardPool，按 filter 过滤） */
+			const pool = costDiscardPool(game, nation, c, deps)
 			const need = c.n || 1
 			/*
 			 * 【2026-11-28】atMost（18411“弃置至多3张手牌”）：
@@ -1719,13 +1730,15 @@ function searchPick(game, current, arg, deps) {
 	}
 
 	/*
-	 * 检索后洗混：只有【正式牌堆】需要（检视了隐藏信息）。
-	 * 前奏牌堆顶本来就是公开的，且牌面没写洗混 —— 不动顺序。
+	 * 【2026-11-30 作者口径】检索【不洗牌】。
+	 *
+	 * 牌面一律没写「洗混」（14907 威廉皇帝学会 / 18412 近卫文麿 / 14900 德奥合并
+	 * 都只写"检视牌堆，选择…"），且正式牌堆的顺序要一路延续到正式局
+	 * （endPrelude 也不洗）—— 洗混会让"检视并记住牌序"这个玩法当场失效。
+	 *
+	 * 旧实现在这里对【正式牌堆】调 deps.shuffleDeck() 并写「【前奏】洗混X的牌堆」，
+	 * 现整段删除；前奏牌堆本来就不洗，逻辑上也不必再判 fromPrelude / fromPeek。
 	 */
-	if (!pd.fromPeek && !fromPrelude && deps.shuffleDeck) {
-		deps.shuffleDeck(game, deckNation)
-		game.log.push('【前奏】洗混' + deckNation + '的牌堆')
-	}
 
 	P.pending = null
 	const r = drainEffects(game, deps)
@@ -1820,9 +1833,14 @@ function canRunSeg(game, nation, seg, deps) {
 	for (const c of (seg.cost || [])) {
 		if (!c) continue
 		const need = c.n || 1
-		if (c.op === 'discard_hand' && (game.hands[nation] || []).length < need) return false
-		if (c.op === 'discard_prelude' &&
-			((P.hands && P.hands[nation]) || []).length < need) return false
+		/*
+		 * 【2026-11-30】filter 同源：用 costDiscardPool 而不是裸手牌张数，
+		 * 否则 [建设陆军]/[响应卡] 这类限定代价会出现"按钮亮着却选不出牌"的死局。
+		 */
+		if (c.op === 'discard_hand' || c.op === 'discard_prelude') {
+			const pool = costDiscardPool(game, nation, c, deps)
+			if (!c.atMost && pool.length < need) return false
+		}
 	}
 	return true
 }

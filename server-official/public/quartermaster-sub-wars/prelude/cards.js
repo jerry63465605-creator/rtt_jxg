@@ -192,6 +192,32 @@ const EFFECTS = {
 	},
 
 	/*
+	 * [紧张度+1] 在<乌克兰>征召陆军。
+	 * [紧张度+2][弃置1张[建设陆军]] 在<巴尔干>征召陆军。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   tension +1/+2       <- 18408 天津事变 seg1 / 18401
+	 *   recruit space army  <- 18309 波兰动员 / 18400 九一八事变
+	 *   filter:'build'      <- 正式局 cost.filter:'build'（rules.js:35766，17900 八月风暴）
+	 *   同段多代价          <- 18405 卢沟桥事变 seg2
+	 *   两段式征召          <- 18408 / 18401
+	 */
+	'18000': {
+		name: '吞并比萨拉比亚',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'recruit', space: '乌克兰', type: 'army', n: 1 }],
+		},
+		seg2: {
+			cost: [
+				{ op: 'tension', delta: 2 },
+				{ op: 'discard_hand', n: 1, filter: 'build' },
+			],
+			effect: [{ op: 'recruit', space: '巴尔干', type: 'army', n: 1 }],
+		},
+	},
+
+	/*
 	 * [紧张度-1][持续] 若苏联未对日本发起战斗，日本对苏联发起战斗后：其失去4分。
 	 * [除非弃置1张手牌] 从日本前奏牌堆打出[日苏中立条约]。（seg2 跨牌堆，后补）
 	 *
