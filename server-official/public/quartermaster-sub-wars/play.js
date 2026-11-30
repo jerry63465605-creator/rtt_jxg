@@ -1188,6 +1188,7 @@ function update_phase_buttons() {
 	/* 【2026-10-10】17553 抗日义勇军：让权日本弃牌提示框 */
 	update_us_japan_box()
 	/* 【2026-10-10】16304 中国远征军：让权美国选相邻地区（高亮地图） */
+	update_su_far_east_box()
 	update_us_china_box()
 	/* 【2026-10-10】17526 民主兵工厂：让权英国建设（高亮地图） */
 	update_uk_build_box()
@@ -2041,6 +2042,29 @@ function update_us_japan_box() {
 /* 【2026-10-10】16304 中国远征军：让权美国选相邻地区征召中国陆军。
  * 复用既有地图高亮 highlight_targets + on_click_space 点选（与 pending_armed
  * need:'space' 同款），不新造 UI：美国侧高亮候选并提示，其他方显示"等待美国"。 */
+/**
+ * 【2026-11-30】18009 远东方面军：让权苏联选<海参崴>相邻地区建设陆军。
+ * 仿 update_us_china_box（16304）：高亮候选 + 点地图提交，不新造 UI。
+ */
+function update_su_far_east_box() {
+	const dg = view && view.su_far_east_delegate
+	if (!dg) {
+		clear_own_ask_box('su_far_east_delegate')
+		return
+	}
+	claim_ask_box('su_far_east_delegate')
+	if (dg.waiting_for) {
+		render_ask_box('远东方面军：等待【' + dg.waiting_for + '】选择',
+			'<海参崴>的苏联陆军被移除，苏联需选择相邻地区建设陆军。', [])
+		return
+	}
+	const cands = dg.candidates || []
+	if (!cands.length) return
+	highlight_targets({ spaces: cands.map(c => ({ id: c.id, reason: '陆军建设候选' })) })
+	render_ask_box('远东方面军：选择建设地区',
+		'<海参崴>的苏联陆军被移除。点击地图上高亮的相邻地区之一，苏联建设陆军。', [])
+}
+
 function update_us_china_box() {
 	const dg = view && view.us_china_delegate
 	if (!dg) {
@@ -11953,6 +11977,13 @@ function on_click_space(evt) {
 		return
 	}
 
+	/* 【2026-11-30】18009 远东方面军：让权苏联 —— 点相邻地区，苏联在此建设陆军 */
+	if (view && view.su_far_east_delegate &&
+		(view.su_far_east_delegate.candidates || []).some(c => c.id === s)) {
+		clear_target_highlight()
+		send_action('resolve_far_east_delegate', { space: s })
+		return
+	}
 	/* 16304 中国远征军：让权美国 —— 点相邻地区之一，中国在此征召陆军 */
 	if (view && view.us_china_delegate &&
 		(view.us_china_delegate.candidates || []).some(c => c.id === s)) {

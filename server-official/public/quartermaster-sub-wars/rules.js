@@ -1390,6 +1390,7 @@ function resolve_supply(game, nation) {
 		arm_status_instant(game, 'piece_removed', d.nation, d.space)
 		/* 16304 中国远征军：让权美国选相邻地区征召 */
 		offer_us_china_delegate(game, d.space, d.nation, d.type)
+		offer_su_far_east_delegate(game, d.space, d.nation, d.type)
 	}
 	resolve_supply.last_protected = protectedIds
 	return removed
@@ -3602,6 +3603,7 @@ function econ_remove_piece(game, space, piece) {
 	arm_status_instant(game, 'piece_removed', vNation, space)
 	/* 16304 中国远征军：让权美国选相邻地区征召 */
 	offer_us_china_delegate(game, space, vNation, vType)
+	offer_su_far_east_delegate(game, space, vNation, vType)
 
 	return { ok: true, removed: piece, killed_airs: killedAirs }
 }
@@ -6811,6 +6813,57 @@ function offer_us_china_delegate(game, seaId, removedNation, removedType) {
 	}
 	game.log.push('【中国远征军】<东南亚>的中国陆军被移除：让权美国，选择相邻地区征召中国陆军')
 	return true
+}
+
+/*
+ * 【2026-11-30】18009 远东方面军：让权【苏联】选<海参崴>相邻地区【建设】陆军。
+ * 参考 16304 offer_us_china_delegate（同一让权范式）：
+ *   · 同在 4 个移除派发点调用；
+ *   · 候选 = get_connections(海参崴) 的陆地地区；
+ *   · handoff_to 翻转 active，动作 resolve_far_east_delegate 结算并归还。
+ * 差异：16304 让权美国（中国无席位）、征召；本卡让权苏联自己、建设（build_piece）。
+ */
+function offer_su_far_east_delegate(game, spaceId, removedNation, removedType) {
+	const base = space_id('海参崴')
+	if (!table_has(game, '苏联', 18009)) return false
+	if (game.su_far_east_delegate) return false
+	if (removedNation !== '苏联' || removedType !== 'army') return false
+	if (spaceId == null || Number(spaceId) !== Number(base)) return false
+	const cands = get_connections(game, base, faction_of_nation('苏联'))
+		.map(Number)
+		.filter(nb => { const ss = data.spaces[nb]; return ss && ss.terrain !== 'sea' })
+	if (!cands.length) return false
+	handoff_to(game, '苏联', 'armed_delegate')
+	game.su_far_east_delegate = {
+		step: 'space', base: Number(base), candidates: cands,
+		return_nation: game.current_nation,
+	}
+	game.log.push('【远东方面军】<海参崴>的苏联陆军被移除：让权苏联，选择相邻地区建设陆军')
+	return true
+}
+
+function resolve_su_far_east_delegate(game, arg) {
+	const dg = game.su_far_east_delegate
+	if (!dg) return
+	const sp = arg && arg.space
+	if (sp == null) {
+		game.log.push('【远东方面军】请选择<海参崴>相邻的陆地地区')
+		return
+	}
+	const tgt = space_id(sp)
+	if (tgt == null || dg.candidates.indexOf(Number(tgt)) < 0) {
+		game.log.push('【远东方面军】所选地区不是<海参崴>的相邻陆地')
+		return
+	}
+	const r = build_piece(game, '苏联', 'army', Number(tgt))
+	if (!r.ok) {
+		game.log.push('【远东方面军】无法建设：' + r.reason)
+		return
+	}
+	game.log.push('【远东方面军】苏联在' + data.name_of(Number(tgt)) + '建设陆军')
+	game.su_far_east_delegate = null
+	reconcile_handoff(game, 'armed_delegate')
+	refresh(game)
 }
 
 /* 【2026-10-10】B 组美国 EVENT 卡「让权挂起」：美国打出后让权英国/苏联执行建设/征召。
@@ -11038,6 +11091,7 @@ function eliminate_piece(game, nation, space, target_piece, opt) {
 	arm_status_instant(game, 'piece_removed', vNation, space)
 	/* 16304 中国远征军：让权美国选相邻地区征召 */
 	offer_us_china_delegate(game, space, vNation, vType)
+	offer_su_far_east_delegate(game, space, vNation, vType)
 
 	return {
 		ok: true, removed: victim, removed_nation: vNation, removed_type: vType,
@@ -25304,6 +25358,7 @@ function do_battle_inner(game, nation, space, target_piece, kind, opt) {
 		arm_status_instant(game, 'piece_removed', rmvNation, space)
 		/* 16304 中国远征军：让权美国选相邻地区征召 */
 		offer_us_china_delegate(game, space, rmvNation, rmvType)
+		offer_su_far_east_delegate(game, space, rmvNation, rmvType)
 		/* 17553 抗日义勇军：中国部队被移除后，让权日本弃牌+损耗
 		 * （必须放在 rmvNation 声明之后，否则 TDZ 报错打崩 do_battle） */
 		if (rmvNation === '中国') offer_us_japan_delegate(game, '中国部队被发起战斗')
@@ -30188,6 +30243,20 @@ exports.view = function (state, current) {
 		uk_enigma_offer: !!(game.uk_enigma_offer && faction_of_nation('英国') === side),
 		uk_enigma_pick: (game.uk_enigma_pick && faction_of_nation('英国') === side)
 			? game.uk_enigma_pick : null,
+		/* 【2026-11-30】18009 远东方面军：让权苏联选<海参崴>相邻地区建设陆军（仿 16304） */
+		su_far_east_delegate: (function () {
+			const dg = game.su_far_east_delegate
+			if (!dg) return null
+			const isSU = faction_of_nation('苏联') === side
+			return {
+				step: dg.step,
+				base: dg.base,
+				candidates: isSU ? (dg.candidates || []).map(nb => ({
+					id: Number(nb), name: data.name_of(Number(nb)),
+				})) : [],
+				waiting_for: isSU ? null : '苏联',
+			}
+		})(),
 		/* 16304 中国远征军：让权美国选相邻地区征召中国陆军（自己/他人回合都能触发） */
 		us_china_delegate: (function () {
 			const dg = game.us_china_delegate
@@ -32922,6 +32991,9 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 	}
 
 	/* 16304 中国远征军：让权美国期间，仅美国可选地区（追加而非替换，避免死锁） */
+	if (game.su_far_east_delegate && faction_of_nation('苏联') === side) {
+		acts.resolve_far_east_delegate = 1
+	}
 	if (game.us_china_delegate && faction_of_nation('美国') === side) {
 		acts.resolve_china_delegate = 1
 	}
@@ -40540,6 +40612,14 @@ function do_action(state, current, action, arg) {
 
 	if (action === 'su_purge_skip') return action_su_purge_skip(game, side, current, arg)
 
+	if (action === 'resolve_far_east_delegate') {
+		if (faction_of_nation('苏联') !== side) {
+			game.log.push('只有苏联能选择远东方面军的建设和地区')
+			return game
+		}
+		resolve_su_far_east_delegate(game, arg || {})
+		return game
+	}
 	if (action === 'resolve_china_delegate') return action_resolve_china_delegate(game, side, current, arg)
 
 	if (action === 'resolve_uk_build_delegate') return action_resolve_uk_build_delegate(game, side, current, arg)
@@ -41675,6 +41755,8 @@ if (typeof module !== 'undefined') {
 		/* 【2026-10-10】16304 中国远征军：让权美国选地征召（挂起委托） */
 		offer_us_china_delegate,
 		resolve_us_china_delegate,
+		offer_su_far_east_delegate,
+		resolve_su_far_east_delegate,
 		/* 【2026-10-10】B 组美国 EVENT 卡：让权英国/苏联建设（挂起委托） */
 		offer_uk_build_delegate,
 		resolve_uk_build_delegate,
