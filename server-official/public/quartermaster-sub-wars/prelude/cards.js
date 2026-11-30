@@ -192,6 +192,28 @@ const EFFECTS = {
 	},
 
 	/*
+	 * [紧张度-1][持续] 若苏联未对德国发起战斗，德国对苏联发起战斗后：其失去4分。
+	 *
+	 * 纯单向中立条约（无德国侧对向卡）—— 与 18006/18407 同款 op，
+	 * 只写苏联→德国一条，不写反向。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   tension -1             <- 18006 苏日中立条约 seg1（软代价，钳到 0）
+	 *   soviet_japan_pact op   <- 18006（owner苏联/target日本）、18407（owner日本/target苏联）
+	 *                             引擎按 (attacker,victim) 与 (owner,target) 比对，完全参数化
+	 *   persistent:true        <- 18006/18407
+	 *   规则钩子               <- rules.js:21302-21329（"中立条约"通用文案，不含国名）
+	 */
+	'18005': {
+		name: '苏德互不侵犯条约',
+		persistent: true,
+		seg1: {
+			cost: [{ op: 'tension', delta: -1 }],
+			effect: [{ op: 'soviet_japan_pact', owner: '苏联', target: '德国', points: 4 }],
+		},
+	},
+
+	/*
 	 * 检视牌堆前10张牌，选择并打出1张[状态卡]。
 	 * [弃置1张[建设陆军]] 选择并打出1张[响应卡]。
 	 *
