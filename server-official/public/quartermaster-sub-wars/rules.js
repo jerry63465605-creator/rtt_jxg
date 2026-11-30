@@ -891,11 +891,8 @@ function navy_ab_check(game, nation, space, sup, build_mode, nbrs) {
  * 返回 { in_supply: {piece_id: true}, sources: {piece_id: 'base'|'chain'|'granted'|'aura'|'echo'},
  *        can_source: {piece_id: true} }
  */
-function compute_supply(game, conn_snap, opt) {
+function compute_supply(game, conn_snap) {
 	const snap = conn_snap || compute_connections(game)
-	/* opt.ignore_root_space：该格自身不充当补给源（见下方 roots 循环的说明） */
-	const ignoreRootAt = (opt && opt.ignore_root_space != null)
-		? Number(opt.ignore_root_space) : null
 
 	/*
 	 * 【2026-10-27】15254《战争海军》卡面第二句：
@@ -999,18 +996,7 @@ function compute_supply(game, conn_snap, opt) {
 	 *   => 该格上的每支部队都承载 { 英国, 法国 }
 	 */
 	for (const [loc, pids] of Object.entries(bySpace)) {
-		/*
-		 * 【2026-11-29 玩家口径】建设判定专用：ignore_root_space 指定的那一格
-		 * 不再向外贡献"本格补给源"（通用补给点 / 大本营 / 卡牌授予的源）。
-		 *
-		 * 用途：can_build_at 模拟放置新陆军时，要求它连到【脚下以外】的补给源 ——
-		 *   夏威夷这种"自己就是补给点、周围没有补给陆军"的孤岛会被正确拒绝。
-		 * 只影响该格上部队能否【以本格为根】，不影响别格往外传根；
-		 * 不传 opt 时行为与改造前完全一致。
-		 */
-		const srcSet = (ignoreRootAt != null && Number(loc) === ignoreRootAt)
-			? {}
-			: supply_sources_at(game, Number(loc), pids)
+		const srcSet = supply_sources_at(game, Number(loc), pids)
 		const srcNats = Object.keys(srcSet)
 		if (!srcNats.length) continue
 		for (const pid of pids) {
@@ -5595,6 +5581,40 @@ const STATUS_EFFECTS = {
 		desc: '工业心脏',
 	},
 
+	/* ---- 18007 五年计划（苏联前奏持续卡，路径 A：明置后作为状态卡触发）----
+	 * 牌面：[持续] 一回合一次：在<西伯利亚><中亚>建设后：可在相邻地区之一建设陆军。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   trigger 形态       <- 17901 工业心脏（after_build_army + once_per_turn + sbuild）
+	 *   build_space 数组   <- 本次扩展 rules.js:8641（单值→数组）
+	 *   相邻选地 run       <- 17901 工业心脏 run（status_build_ok scope='near' + build_piece）
+	 */
+	'18007': {
+		trigger: {
+			window: 'after_build_army',
+			build_space: ['西伯利亚', '中亚'],
+			once_per_turn: true,
+			desc: '一回合一次，在<西伯利亚><中亚>建设陆军后：在相邻地区建设 1 支陆军',
+			run(game, ctx) {
+				const base = (ctx && ctx.ctx && ctx.ctx.space != null) ? ctx.ctx.space
+					: (game.last_built && game.last_built.space)
+				if (base == null) return { ok: false, reason: '未指定建设地区' }
+				const baseName = data.name_of(base)
+				if (baseName !== '西伯利亚' && baseName !== '中亚')
+					return { ok: false, reason: '仅当在<西伯利亚>或<中亚>建设后发动' }
+				const space = (ctx.arg && ctx.arg.space != null) ? Number(ctx.arg.space) : null
+				if (space == null) return { ok: false, reason: '请选择建设地区' }
+				if (!status_build_ok(game, '苏联', 'army', base, space, 'near'))
+					return { ok: false, reason: '该地区不可建设（需与触发地区相邻的空地）' }
+				const r = build_piece(game, '苏联', 'army', space)
+				refresh(game)
+				if (!r.ok) return { ok: false, reason: '建设失败：' + r.reason }
+				return { ok: true, desc: '在' + data.name_of(space) + '建设 1 支陆军' }
+			},
+		},
+		desc: '五年计划',
+	},
+
 	/* ================= 德国状态卡（2026-09-27）================= */
 
 	'15241': {
@@ -8652,9 +8672,15 @@ function arm_status_instant(game, window, nation, space) {
 			 * view.table_status.ready 与 build_actions 的 activate_status 白名单自动同源置灰，
 			 * 从源头消除"亮了点不动"（通用教训 3）。
 			 */
+			/*
+			 * 【2026-11-30】build_space 支持数组（18007 五年计划：<西伯利亚><中亚>）。
+			 * 单值（17901 工业心脏 '罗斯'）行为不变；数组时任一命中即武装。
+			 */
 			if (cfg.trigger.build_space != null) {
-				const _bs = space_id(cfg.trigger.build_space)
-				if (_bs == null || String(_bs) !== String(space)) continue
+				const _raw = cfg.trigger.build_space
+				const _bsList = Array.isArray(_raw) ? _raw : [_raw]
+				const _bsIds = _bsList.map(space_id).filter(x => x != null).map(String)
+				if (!_bsIds.length || _bsIds.indexOf(String(space)) < 0) continue
 			}
 			if (!status_active(game, cid, own)) continue
 			if (cfg.trigger.once_per_turn && (game.status_used || {})[cid] === freq_key(game)) continue
@@ -10382,28 +10408,45 @@ function can_build_at(game, nation, space, type) {
 		return { ok: true, reason: '本国大本营' }
 
 	/*
-	 * 2. 【2026-11-29 玩家口径】模拟放置新陆军，要求它连到【脚下以外】的补给源。
+	 * 陆军建设的两条【同时】满足的条件（2026-11-30 玩家口径定稿）：
 	 *
-	 * 规则原话：「当地不是补给源，该新建部队也应该有补给，才允许建设」。
-	 * 旧实现的判据是「邻接处于补给状态的同国部队」，与"新部队是否真的补给"不等价：
-	 *   · 夏威夷（data.supply=true，孤岛，只有脚下是本格补给点）——旧实现只要旁边
-	 *     有补给海军就放行，而新陆军实际上完全靠脚下那个 ★ 才有补给；
-	 *   · 加拿大 / 拉丁美洲 / 新西兰 —— 靠邻接海军被放行，但陆军补给链
-	 *     只接受陆军续接，新陆军落地即断补。
+	 *   2a. 规则书原文：「放置在该国本土，或【邻接处于补给状态的本国部队】的地区」。
+	 *       大本营已由上面的 ① 分支处理，这里只判"邻接"。
+	 *   2b. 玩家补充：「该新建部队也应该有补给，才允许建设」——
+	 *       模拟放置后必须处于补给状态。
 	 *
-	 * 做法：临时放一支 probe 陆军，用 compute_supply(..., {ignore_root_space: space})
-	 * 把这格自身的源摘掉，再看 probe 是否仍 in_supply。
-	 *   · 大本营走上面的第 1 条，不受影响（含迁都后的新都）；
-	 *   · 光环供货（15346/17838，source='aura'）仍算补给 —— 若日后要求光环也不算，
-	 *     在这里再判 sources[probe] 即可。
+	 * 两条缺一不可：
+	 *   · 只有 2a -> 加拿大 / 拉丁美洲 / 新西兰 会被放过，但陆军补给链
+	 *     只接受陆军续接（邻接的补给海军不能传链），新陆军落地即断补；
+	 *   · 只有 2b -> 一个 supply:true 的孤格（周围没有本国部队）也能建，
+	 *     违背原文的"邻接补给部队"。
+	 *
+	 * 关于 2b 是否排除脚下补给源（历史上反复过一次，最终口径）：
+	 *   不排除 —— 夏威夷这类 data.supply=true 的格子允许建设
+	 *   （probe 以本格为 source='base'）；要挡的是"建完即断补"。
+	 *   光环供货（15346/17838，source='aura'）同样算补给。
 	 */
+
+	/* 2a. 邻接处于补给状态的本国部队 */
+	const sup0 = compute_supply(game)
+	let adjOk = false
+	for (const nb of nbrs) {
+		for (const p of pieces_on(game, nb)) {
+			if (game.piece_nation[p] === nation && (sup0.in_supply || {})[p]) { adjOk = true; break }
+		}
+		if (adjOk) break
+	}
+	if (!adjOk)
+		return { ok: false, reason: '须位于本国大本营或邻接处于补给状态的本国部队' }
+
+	/* 2b. 新部队落下后也必须处于补给状态 */
 	const probe = '__build_probe'
 	game.location[probe] = space
 	game.piece_nation[probe] = nation
 	game.piece_type[probe] = 'army'
 	let probeOk = false
 	try {
-		const s = compute_supply(game, null, { ignore_root_space: space })
+		const s = compute_supply(game)
 		probeOk = !!(s.in_supply || {})[probe]
 	} finally {
 		delete game.location[probe]
@@ -10411,12 +10454,11 @@ function can_build_at(game, nation, space, type) {
 		delete game.piece_type[probe]
 	}
 	if (probeOk)
-		return { ok: true, reason: '新部队可连回本格以外的补给源' }
+		return { ok: true, reason: '邻接补给部队，且新部队落下后处于补给状态' }
 
 	return {
 		ok: false,
-		reason: data.name_of(space) +
-			'：新陆军落下后连不到本格以外的补给源（本格补给点不算）',
+		reason: data.name_of(space) + '：新陆军落下后不处于补给状态（连不上补给点或补给链）',
 	}
 }
 

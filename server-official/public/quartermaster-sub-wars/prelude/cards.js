@@ -192,6 +192,32 @@ const EFFECTS = {
 	},
 
 	/*
+	 * [持续] 一回合一次：在<西伯利亚><中亚>建设后：可在相邻地区之一建设陆军。
+	 * [弃置1张[建设陆军]] 在<西伯利亚>建设1支陆军。
+	 *
+	 * 用户裁定：只改 DSL 不改牌面；前奏 seg2 直接做两次建设（不依赖持续触发）。
+	 *   - 第一次：<西伯利亚>建设（space）
+	 *   - 第二次：<西伯利亚>相邻地区之一建设（adjacentOf，玩家选地）
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   build space               <- 18400 九一八事变（前奏 build）
+	 *   adjacentOf                <- engine.js:610-621（18402 撕毁海军条约同款）
+	 *   filter:'build'            <- 18000/18001/18003 costDiscardPool
+	 *   persistent + after_build  <- 17901 工业心脏（正式局路径 A，rules.js STATUS_EFFECTS 18007）
+	 */
+	'18007': {
+		name: '五年计划',
+		persistent: true,
+		seg2: {
+			cost: [{ op: 'discard_hand', n: 1, filter: 'build' }],
+			effect: [
+				{ op: 'build', space: '西伯利亚', type: 'army', n: 1 },
+				{ op: 'build', adjacentOf: '西伯利亚', type: 'army', n: 1 },
+			],
+		},
+	},
+
+	/*
 	 * [紧张度-1][持续] 若苏联未对德国发起战斗，德国对苏联发起战斗后：其失去4分。
 	 *
 	 * 纯单向中立条约（无德国侧对向卡）—— 与 18006/18407 同款 op，
