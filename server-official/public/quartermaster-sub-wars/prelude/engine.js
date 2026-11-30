@@ -984,14 +984,22 @@ function applyEffect(game, nation, eff, deps) {
 		 */
 		const fromPrelude = eff.deck === 'prelude'
 		/*
+		 * 【2026-11-30】deck:'hand' —— 从【对方前奏手牌】取（18008/11307 西班牙志愿军：
+		 * 苏联打出 18008 时帮意大利打出手牌里的同名 11307，反之亦然）。
+		 * 18006 的 fromNation + to:'play' 帮对方打出同款，只是源从牌堆改成手牌。
+		 */
+		const fromHand = eff.deck === 'hand'
+		/*
 		 * 【2026-11-28】fromNation：牌堆归属国（可与操作者 nation 不同）。
 		 * 18407 seg2 是日本行动、却要从【苏联】前奏牌堆取出对应条约。
 		 * pending.nation 仍是操作者（提交校验用），牌堆国单独记在 fromNation。
 		 */
 		const deckNation = eff.fromNation || nation
-		const deck = fromPrelude
-			? ((P.decks && P.decks[deckNation]) || [])
-			: ((game.decks && game.decks[deckNation]) || [])
+		const deck = fromHand
+			? ((P.hands && P.hands[deckNation]) || [])
+			: (fromPrelude
+				? ((P.decks && P.decks[deckNation]) || [])
+				: ((game.decks && game.decks[deckNation]) || []))
 		/*
 		 * type（14903）用于【候选过滤】；
 		 * pickType（18412）不过滤候选 —— 10 张全显示，
@@ -1034,7 +1042,8 @@ function applyEffect(game, nation, eff, deps) {
 			fromPeek: !!eff.fromPeek,
 			topN: eff.topN || null,
 			to: to,
-			deck: fromPrelude ? 'prelude' : 'formal',
+			/* 【2026-11-30】deck 原样透传（含 'hand'，18008/11307 扫对方手牌） */
+			deck: fromHand ? 'hand' : (fromPrelude ? 'prelude' : 'formal'),
 			cardId: (deps.__ctx && deps.__ctx.cardId) || null,
 		}
 		const toZh = to === 'table_status' ? '明置'
@@ -1639,11 +1648,15 @@ function searchPick(game, current, arg, deps) {
 	}
 
 	const fromPrelude = pd.deck === 'prelude'
+	/* 【2026-11-30】deck:'hand'：从对方前奏手牌取（18008/11307） */
+	const fromHand = pd.deck === 'hand'
 	/* 牌堆国与操作者分离（18407 seg2：日本操作、苏联牌堆） */
 	const deckNation = pd.fromNation || pd.nation
-	const deck = fromPrelude
-		? ((P.decks && P.decks[deckNation]) || [])
-		: ((game.decks && game.decks[deckNation]) || [])
+	const deck = fromHand
+		? ((P.hands && P.hands[deckNation]) || [])
+		: (fromPrelude
+			? ((P.decks && P.decks[deckNation]) || [])
+			: ((game.decks && game.decks[deckNation]) || []))
 	/*
 	 * pickType 二次校验（18412）：候选全显示，但只有指定类型能提交。
 	 * 客户端会在确认按钮上拦；这里是服务端兜底，防绕过。
@@ -1876,6 +1889,21 @@ function checkWhen(game, when, nation, deps) {
 	if (when.tension_ge != null && (P.tension || 0) < when.tension_ge) return false
 	if (when.tension_le != null && (P.tension || 0) > when.tension_le) return false
 	if (when.discard_nonempty && !((P.discard && P.discard[nation]) || []).length) return false
+
+	/*
+	 * 【2026-11-30】not_played（18008/11307 西班牙志愿军 seg2）：
+	 * 「若之前或此次未打出[西班牙志愿军]」—— 查 P.played[该国的记录]。
+	 * P.played 是唯一真相源（所有打出路径都记：playHand/playTop/nested/to:'play'）。
+	 */
+	if (when.not_played) {
+		const np = when.not_played
+		const who = np.nation || nation
+		const face = String(np.card)
+		const did = ((P.played && P.played[who]) || []).some(function (id) {
+			return String(id).split('#')[0] === face
+		})
+		if (did) return false
+	}
 
 	/* 正式手牌里是否有某类型（状态卡 / 响应卡） */
 	/*

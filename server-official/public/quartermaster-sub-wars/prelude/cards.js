@@ -192,6 +192,55 @@ const EFFECTS = {
 	},
 
 	/*
+	 * 西班牙志愿军（苏联版 18008 / 意大利版 11307，完全对称）：
+	 * [紧张度+1] <对方>损耗1张前奏牌。<对方>可打出手牌中的[西班牙志愿军]。
+	 * [若之前或此次未打出] <对方>损耗3张前奏牌。
+	 *
+	 * 用户口径：参考 18006「帮对方打出」——只是把扫牌堆改成扫【对方手牌】；
+	 * 打出自身（18008/11307 同名）即记入 P.played[对方]，seg2 用 not_played 判定。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   tension +1            <- 18408 天津事变 seg1
+	 *   attrition_prelude     <- 18408（显式 targets 他国/自损）
+	 *   search_deck fromNation+to:'play' <- 18006/18407（帮对方打出，本次 deck:'hand'）
+	 *   when.not_played       <- 本次新增 checkWhen（查 P.played，P.played 见 engine.js:113/139）
+	 */
+	'18008': {
+		name: '西班牙志愿军',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [
+				{ op: 'attrition_prelude', n: 1, targets: ['意大利'] },
+				{ op: 'search_deck', deck: 'hand', fromNation: '意大利',
+					card: '11307', to: 'play' },
+			],
+		},
+		seg2: {
+			when: { not_played: { nation: '意大利', card: '11307' } },
+			effect: [{ op: 'attrition_prelude', n: 3, targets: ['意大利'] }],
+		},
+	},
+
+	/*
+	 * 意大利版（与 18008 完全对称） */
+
+	'11307': {
+		name: '西班牙志愿军',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [
+				{ op: 'attrition_prelude', n: 1, targets: ['苏联'] },
+				{ op: 'search_deck', deck: 'hand', fromNation: '苏联',
+					card: '18008', to: 'play' },
+			],
+		},
+		seg2: {
+			when: { not_played: { nation: '苏联', card: '18008' } },
+			effect: [{ op: 'attrition_prelude', n: 3, targets: ['苏联'] }],
+		},
+	},
+
+	/*
 	 * [持续] 一回合一次：在<西伯利亚><中亚>建设后：可在相邻地区之一建设陆军。
 	 * [弃置1张[建设陆军]] 在<西伯利亚>建设1支陆军。
 	 *
