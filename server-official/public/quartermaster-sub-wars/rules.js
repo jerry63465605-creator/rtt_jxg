@@ -39215,6 +39215,11 @@ function do_action(state, current, action, arg) {
 			buildCandidates: function (g, nation, type) {
 				return build_candidate_spaces(g, nation, type, {})
 			},
+			/* 【2026-11-30】地区补给点（18011 长征：<中国西部>成为仅对中国的补给点）
+			 * 与 supply_immune（光环）不同：这是地区属性，走正式局同一函数。 */
+			addSupplyPoint: function (g, space, nation) {
+				return add_supply_point(g, Number(space), nation)
+			},
 			/* 持久补给光环：与状态卡 15346 / 17838 共用 status_aura.supply_immune */
 			setSupplyImmune: function (g, nation, scope) {
 				status_aura(g)

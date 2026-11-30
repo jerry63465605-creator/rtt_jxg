@@ -192,6 +192,32 @@ const EFFECTS = {
 	},
 
 	/*
+	 * 中国在<中国西部>征召陆军。<中国西部>增加1个计分标记。
+	 * [弃置1张手牌] <中国西部>成为对中国的补给点。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   actor:'中国'         <- engine.js:522-534 actor 参数（18406 仆从国军同款）
+	 *   recruit 中国西部     <- 18400/18309
+	 *   marker +1            <- 18410 伪满洲国（marker op，owner 参数）
+	 *   supply_point 新 op   <- 17554 重庆国民政府 supply_point_and_markers（rules.js:4835）
+	 *                           与 supply_immune（18308 光环）语义不同，不可混用
+	 *   discard_hand         <- 18000/18001/18003
+	 */
+	'18011': {
+		name: '长征',
+		seg1: {
+			effect: [
+				{ op: 'recruit', actor: '中国', space: '中国西部', type: 'army', n: 1 },
+				{ op: 'marker', space: '中国西部', delta: 1, owner: '中国' },
+			],
+		},
+		seg2: {
+			cost: [{ op: 'discard_hand', n: 1 }],
+			effect: [{ op: 'supply_point', space: '中国西部', nation: '中国' }],
+		},
+	},
+
+	/*
 	 * 将1张[建设陆军]加入手牌。
 	 * [弃置1张手牌] 从弃牌堆将1张[建设陆军]加入手牌。
 	 *

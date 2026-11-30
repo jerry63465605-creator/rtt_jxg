@@ -727,6 +727,28 @@ function applyEffect(game, nation, eff, deps) {
 	}
 
 	/*
+	 * 【2026-11-30】地区补给点（18011 长征）：
+	 * 「<中国西部>成为对中国的补给点」—— 地区属性，走正式局 add_supply_point，
+	 * 与 supply_immune（让某国部队在某地始终补给的光环）语义不同，不可混用。
+	 */
+	if (eff.op === 'supply_point') {
+		const sp = eff.space ? deps.spaceIdOf(eff.space) : null
+		if (sp == null) {
+			game.log.push('【前奏】无法解析补给点地区：' + eff.space)
+			return
+		}
+		if (!deps.addSupplyPoint) {
+			game.log.push('【前奏】缺少原子：addSupplyPoint')
+			return
+		}
+		const who = eff.nation || nation
+		deps.addSupplyPoint(game, sp, who)
+		game.log.push('【前奏】<' + (deps.spaceNameOf ? deps.spaceNameOf(sp) : sp) +
+			'> 成为仅对' + who + '的补给点')
+		return
+	}
+
+	/*
 	 * 持久标记：本局第 N 回合内，目标国发起战斗就失 3 分（18305 意大利煤炭禁运）。
 	 * 这是【强制】效果，不问玩家 —— 状态卡/响应卡那条链都是「可选发动」，
 	 * 语义相反，所以单独走一个 ongoing 标记 + rules 侧的 battle 钩子。
