@@ -192,6 +192,31 @@ const EFFECTS = {
 	},
 
 	/*
+	 * [紧张度+1] 在<乌克兰><罗斯>之一征召陆军。
+	 * [弃置1张[建设陆军]] 在<乌克兰><罗斯>之一征召陆军。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   recruit spaces:['A','B'] <- engine.js:598-655（presetCands + pick_space），
+	 *                              同 cards.js:765 的 deploy_air spaces（17727 西班牙国）
+	 *   tension +1                <- 18408 天津事变 seg1
+	 *   filter:'build'            <- 18000/18001（costDiscardPool 同源）
+	 *   两段式征召                <- 18408/18401
+	 *
+	 * 两段各自独立选地（可两次都选同一处，牌面未禁止）。
+	 */
+	'18003': {
+		name: '斯大林防线',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'recruit', spaces: ['乌克兰', '罗斯'], type: 'army', n: 1 }],
+		},
+		seg2: {
+			cost: [{ op: 'discard_hand', n: 1, filter: 'build' }],
+			effect: [{ op: 'recruit', spaces: ['乌克兰', '罗斯'], type: 'army', n: 1 }],
+		},
+	},
+
+	/*
 	 * [紧张度+1] 选择 损耗1张前奏牌 或 跳过。打出前奏牌堆顶的牌。获得2分。
 	 *
 	 * 复用参考（每次复用都给出对象）：
