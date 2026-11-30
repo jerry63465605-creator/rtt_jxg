@@ -192,6 +192,33 @@ const EFFECTS = {
 	},
 
 	/*
+	 * 将1张[建设陆军]加入手牌。
+	 * [弃置1张手牌] 从弃牌堆将1张[建设陆军]加入手牌。
+	 *
+	 * 严格跳过口径（用户确认）：两段都从【苏联正式牌堆/弃牌堆】找【已存在的实例】，
+	 * 找不到就不加、不新建；seg2 找不到时 yes 置灰（整段不弹、不白付代价）。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   add_card_to_deck 扩展 from/dest <- engine.js:1156（原"洗入牌堆"，本次加 from:'deck'/'discard'+dest:'hand'）
+	 *   when.has_card_in_deck            <- engine.js:checkWhen（本次新增，seg2 预检）
+	 *   discard_hand                     <- 18000/18001/18003（普通弃牌，无 filter）
+	 *   弃牌堆方向                       <- 17812 亚洲人力储备（正式局同款）
+	 */
+	'18010': {
+		name: '征兵令',
+		seg1: {
+			effect: [{ op: 'add_card_to_deck', card: '建设陆军',
+				from: 'deck', dest: 'hand', nation: '苏联' }],
+		},
+		seg2: {
+			when: { has_card_in_deck: { pile: 'discard', nation: '苏联', card: '建设陆军' } },
+			cost: [{ op: 'discard_hand', n: 1 }],
+			effect: [{ op: 'add_card_to_deck', card: '建设陆军',
+				from: 'discard', dest: 'hand', nation: '苏联' }],
+		},
+	},
+
+	/*
 	 * [持续] <海参崴>的苏联陆军移除后：可在相邻地区之一建设1支陆军。
 	 * [弃置1张手牌] 在<海参崴>征召1支陆军。
 	 *

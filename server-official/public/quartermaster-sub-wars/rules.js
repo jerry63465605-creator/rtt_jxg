@@ -39320,11 +39320,13 @@ function do_action(state, current, action, arg) {
 					}
 					return instId
 				},
-				/* 按卡名反查面 id（卡面写的是名字，卡库重构也不失效） */
-				findCardByName: function (name) {
+				/* 按卡名反查面 id（卡面写的是名字，卡库重构也不失效）
+				 * 【2026-11-30】可选 nation（18010 征兵令：6 国都有"建设陆军"，
+				 * 不按国筛会拿到德国 15200 —— 苏联牌堆里根本没有）。 */
+				findCardByName: function (name, nation) {
 					for (const k of Object.keys(CARD_BY_ID)) {
 						const c = CARD_BY_ID[k]
-						if (c && c.name === name) return String(c.id)
+						if (c && c.name === name && (!nation || c.nation === nation)) return String(c.id)
 					}
 					return null
 				},

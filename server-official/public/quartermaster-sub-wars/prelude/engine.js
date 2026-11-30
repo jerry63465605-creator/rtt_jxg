@@ -1155,14 +1155,37 @@ function applyEffect(game, nation, eff, deps) {
 
 	if (eff.op === 'add_card_to_deck') {
 		/*
-		 * 「将 1 张[X]洗入正式牌堆」。
-		 * 牌库里按【卡名】找（不写 id，卡库重构也不失效），
-		 * 实例 id 与洗入位置由 rules 侧统一生成（复用 card_inst 计数器，保证不与既有实例撞号）。
+		 * 「将 1 张[X]洗入正式牌堆 / 将牌堆里已有的[X]加入手牌」。
+		 * 【2026-11-30】from:'deck'/'discard' + dest:'hand'（18010 征兵令）：
+		 * 从【该国正式牌堆/弃牌堆】找【已存在的实例】移入手牌 ——
+		 * 严格跳过口径：找不到就不加、不新建（段2 由 when.has_card_in_deck 预检，
+		 * 付不起则整段不弹，不让玩家白付代价）。
 		 */
 		const finder = (deps.atoms && deps.atoms.findCardByName) || deps.findCardByName
-		const face = finder ? finder(eff.card) : null
+		const src = eff.from || null
+		/* from:'deck'/'discard' 时按【该国】找同名卡（6 国都有"建设陆军"） */
+		const face = finder ? finder(eff.card, src ? (eff.nation || nation) : null) : null
 		if (!face) {
 			game.log.push('【前奏】卡库里没有《' + eff.card + '》，跳过')
+			return
+		}
+		if (src === 'deck' || src === 'discard') {
+			const who = eff.nation || nation
+			const pile = (src === 'deck'
+				? ((game.decks && game.decks[who]) || [])
+				: ((game.discard && game.discard[who]) || []))
+			const idx = pile.findIndex(function (id) {
+				return String(id).split('#')[0] === String(face)
+			})
+			if (idx < 0) {
+				game.log.push('【前奏】' + who + (src === 'deck' ? '牌堆' : '弃牌堆') +
+					'里没有《' + eff.card + '》，跳过')
+				return
+			}
+			const instId = pile.splice(idx, 1)[0]
+			;(game.hands[who] = game.hands[who] || []).push(instId)
+			game.log.push('【前奏】' + who + ' 从' + (src === 'deck' ? '牌堆' : '弃牌堆') +
+				'将《' + eff.card + '》加入手牌')
 			return
 		}
 		if (!(deps.atoms && deps.atoms.addCardToDeck)) {
@@ -1889,6 +1912,25 @@ function checkWhen(game, when, nation, deps) {
 	if (when.tension_ge != null && (P.tension || 0) < when.tension_ge) return false
 	if (when.tension_le != null && (P.tension || 0) > when.tension_le) return false
 	if (when.discard_nonempty && !((P.discard && P.discard[nation]) || []).length) return false
+
+	/*
+	 * 【2026-11-30】has_card_in_deck（18010 征兵令 seg2）：
+	 * 严格跳过口径 —— 正式【弃牌堆】里没有 [建设陆军] 时，
+	 * seg2 整段不弹（yes 置灰），不让玩家白付"弃1张手牌"代价。
+	 */
+	if (when.has_card_in_deck) {
+		const hc = when.has_card_in_deck
+		const who = hc.nation || nation
+		const pile = (hc.pile === 'discard'
+			? ((game.discard && game.discard[who]) || [])
+			: ((game.decks && game.decks[who]) || []))
+		const finder = (deps.atoms && deps.atoms.findCardByName) || deps.findCardByName
+		const face = finder ? finder(hc.card, who) : null
+		const found = face != null && pile.some(function (id) {
+			return String(id).split('#')[0] === String(face)
+		})
+		if (!found) return false
+	}
 
 	/*
 	 * 【2026-11-30】not_played（18008/11307 西班牙志愿军 seg2）：
