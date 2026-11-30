@@ -192,6 +192,34 @@ const EFFECTS = {
 	},
 
 	/*
+	 * 检视牌堆前10张牌，选择并打出1张[状态卡]。
+	 * [弃置1张[建设陆军]] 选择并打出1张[响应卡]。
+	 *
+	 * 复用参考（每次复用都给出对象）：
+	 *   seg1 topN:10 + to:'auto'       <- 14907 威廉皇帝学会（用户指定参考）
+	 *   pickType:'STATUS'              <- 18412 近卫文麿的 pickType 参数（换类型）
+	 *   seg2 fromPeek:true             <- 18412 近卫文麿 seg2（两次看相同的牌）
+	 *   seg2 pickType:'RESPONSE'
+	 *        + to:'table_response'     <- 18412 近卫文麿 seg1 原封不动
+	 *   filter:'build'                 <- 18000/18001/18003 costDiscardPool
+	 *
+	 * 两段都可能没有目标类型 -> 客户端检视框新增「跳过（不选牌）」按钮，
+	 * 发 prelude_search_pick {pass:true}（服务端不取牌、不消耗牌堆）。
+	 */
+	'18004': {
+		name: '一国建成社会主义',
+		seg1: {
+			effect: [{ op: 'search_deck', n: 1, topN: 10,
+				pickType: 'STATUS', to: 'auto' }],
+		},
+		seg2: {
+			cost: [{ op: 'discard_hand', n: 1, filter: 'build' }],
+			effect: [{ op: 'search_deck', fromPeek: true, n: 1,
+				pickType: 'RESPONSE', to: 'table_response' }],
+		},
+	},
+
+	/*
 	 * [紧张度+1] 在<乌克兰><罗斯>之一征召陆军。
 	 * [弃置1张[建设陆军]] 在<乌克兰><罗斯>之一征召陆军。
 	 *

@@ -805,21 +805,26 @@ function update_prelude_cost_modal() {
 		btn.disabled = disabled
 	}
 
-	/* 回答方额外给一个「跳过」：不弃牌，让对方效果生效 */
+	/*
+	 * 「跳过」按钮：
+	 *   isAsk   —— 回答方不弃牌，让对方效果生效（原有）
+	 *   isSearch—— 18004 检视牌堆时可能没有 [状态卡]/[响应卡]，
+	 *              允许不选牌直接跳过（pass:true，服务端不取牌）
+	 */
 	let skipBtn = document.getElementById('prelude_peek_skip')
-	if (isAsk) {
+	if (isAsk || isSearch) {
 		if (!skipBtn) {
 			skipBtn = document.createElement('button')
 			skipBtn.id = 'prelude_peek_skip'
 			skipBtn.className = 'action'
-			skipBtn.textContent = '跳过（让效果生效）'
 			skipBtn.style.marginLeft = '8px'
-			skipBtn.onclick = function () {
-				send_action('prelude_enemy_answer', { pass: true })
-			}
 			const foot = modal.querySelector('.modal-foot')
 			if (foot) foot.appendChild(skipBtn)
 		}
+		skipBtn.textContent = isAsk ? '跳过（让效果生效）' : '跳过（不选牌）'
+		skipBtn.onclick = isAsk
+			? function () { send_action('prelude_enemy_answer', { pass: true }) }
+			: function () { send_action('prelude_search_pick', { pass: true }) }
 		skipBtn.classList.remove('hide')
 	} else if (skipBtn) {
 		skipBtn.classList.add('hide')

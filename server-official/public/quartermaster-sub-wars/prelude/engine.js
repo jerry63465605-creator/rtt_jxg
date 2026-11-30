@@ -1615,6 +1615,23 @@ function searchPick(game, current, arg, deps) {
 		return game
 	}
 
+	/*
+	 * 【2026-11-30】跳过选牌（18004 一国建成社会主义）：
+	 * 牌堆前 10 张里可能没有 [状态卡]/[响应卡]，玩家必须能跳过。
+	 * 跳过 = 不取牌、不消耗牌堆；但 topN 检视过的牌仍记入 peekRemaining，
+	 * 供下一段 fromPeek 看【相同的牌】（18412 同款）。
+	 */
+	if (arg && arg.pass === true) {
+		game.log.push('【前奏】跳过检视选牌（不取牌）')
+		if (pd.topN != null && P.resolving) {
+			P.resolving.peekRemaining = (pd.candidates || []).slice()
+		}
+		P.pending = null
+		const rSkip = drainEffects(game, deps)
+		if (rSkip === 'pending') return game
+		return afterSegmentEffects(game, deps)
+	}
+
 	const id = arg && arg.card != null ? String(arg.card) : null
 	if ((pd.candidates || []).indexOf(id) < 0) {
 		game.log.push('【前奏】该牌不在可选范围')
