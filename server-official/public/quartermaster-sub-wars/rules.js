@@ -4676,6 +4676,12 @@ const STATUS_EFFECTS = {
 		trigger: {
 			window: 'after_ally_battle',
 			nation: '法国',
+			/*
+			 * 【B70】卡面"英国或美国发起战斗后"——发起国白名单。
+			 * arm_status_instant 与 status_window_ready 同源读取此字段：
+			 * 法国/苏联等发起战斗不武装、不亮 15346，避免法国自己打完再自补一刀。
+			 */
+			firer: ['英国', '美国'],
 			effect: { kind: 'battle' },
 			desc: '英国或美国发起战斗后，法国对战斗地区发起 1 次战斗',
 		},
@@ -8543,6 +8549,13 @@ function status_window_ready(game, nation, card_id, tr, opts) {
 			if (!e)
 				return { ok: false, reason: '《自由法国》等：仅能在「盟友发起战斗后立刻」手动发动，此刻已不可发动' }
 			/*
+			 * 【B70】与 arm_status_instant 同源的发起国白名单兜底：
+			 * tr.firer 声明时，只有白名单内国家发起的战斗窗口才亮（读配置、不写死国名）。
+			 * 正常路径下非法发起国在武装阶段已被挡掉；此处防残留/旧条目让按钮误亮。
+			 */
+			if (Array.isArray(tr.firer) && tr.firer.indexOf(e.by) < 0)
+				return { ok: false, reason: '仅' + tr.firer.join('或') + '发起的战斗可触发本状态卡' }
+			/*
 			 * 【2026-10-17 修复】"能点的 ≠ 能成功的"（通用教训 3）：
 			 * 武装只说明盟友刚打过一仗，但 15346 须由 tr.nation(法国) 的【相邻+补给】单位发起。
 			 * 若战斗地区周围没有相邻法军（或目标格已是友方单位，do_battle 会拒），
@@ -8661,7 +8674,7 @@ function status_window_ready(game, nation, card_id, tr, opts) {
 function freq_key(game) {
 	return game.turn + ':' + (game.turn_owner || game.current_nation || '')
 }
-function arm_status_instant(game, window, nation, space) {
+function arm_status_instant(game, window, nation, space, battleKind) {
 	game.status_instant = game.status_instant || []
 	/*
 	 * 【2026-11-01 范式统一】给状态卡的 trigger 补上 `ready(game, ctx)` —— 与增强卡
@@ -8709,6 +8722,14 @@ function arm_status_instant(game, window, nation, space) {
 		for (const cid of (game.table[own] || [])) {
 			const cfg = status_config_of(cid)
 			if (!cfg || !cfg.trigger || cfg.trigger.window !== window) continue
+			/*
+			 * 【B70】after_ally_battle 卡可声明 trigger.firer（发起国白名单，如 15346
+			 * 的 ['英国','美国']）：只有白名单内的国家发起战斗才武装本窗口。
+			 * 卡面"英国或美国发起战斗后"的主语是发起国，法国自己 / 苏联等发起不得触发。
+			 * 判定从配置读、不写死国名（rtt-avoid-hardcode）；未声明 firer 的卡行为不变。
+			 */
+			if (window === 'after_ally_battle' && Array.isArray(cfg.trigger.firer) &&
+				cfg.trigger.firer.indexOf(nation) < 0) continue
 			/*
 			 * 【2026-11-11 · 方案 A】after_land 只武装【发起国本人】的状态卡。
 			 *
@@ -8790,9 +8811,15 @@ function arm_status_instant(game, window, nation, space) {
 			 * 而本函数按【同阵营】武装所有持有国的卡（6706 注释），
 			 * 于是英国发起海战也会武装美国 17540 —— 由 after_naval 分支按 by 拦掉。
 			 */
-			if (exist) { exist.space = space; exist.by = nation; exist.rearmed = true; exist.ctx = readyCtx; continue }
+			if (exist) { exist.space = space; exist.by = nation; exist.rearmed = true; exist.ctx = readyCtx; if (battleKind != null) exist.battleKind = battleKind; continue }
 			game.status_instant.push({
 				card_id: cid, nation: own, window: window, space: space, by: nation,
+				/* 【B72】记录触发本窗口的战斗地形 kind（land/sea），供 15346《自由法国》
+				 * 反击时按【同一地形】发起（海战触发→打海域、陆战→打陆地）。
+				 * arm_after_battle_status 对陆/海战都派发 after_ally_battle，但 entry
+				 * 此前不带 kind，导致 run_status_effect 默认 land 打海域被拒。
+				 * 仅战斗派发点传此参数；其余窗口（build/piece_removed…）为 undefined，行为不变。 */
+				battleKind: battleKind,
 				/* 【2026-11-01】把事件上下文一并存进窗口条目：
 				 * status_window_ready 的置灰判定要用同一份 ctx，避免"窗口关了按钮还亮"。 */
 				ctx: readyCtx,
@@ -8960,9 +8987,10 @@ function arm_after_battle_status(game, nation, kind, space, opt) {
 		try { arm_status_instant(game, 'after_naval', nation, space) } catch (e) { game.log.push('arm after_naval 错误：' + e.message) }
 		if (nation === '德国') { try { auto_fire_status(game, 'after_naval', {}) } catch (e) { game.log.push('auto_fire after_naval 错误：' + e.message) } }
 	}
-	/* 同阵营（同盟）状态卡：英/美/苏 发起战斗后，把本阵营 after_ally_battle 卡武装进 status_instant。 */
+	/* 同阵营（同盟）状态卡：英/美/苏 发起战斗后，把本阵营 after_ally_battle 卡武装进 status_instant。
+	 * 【B72】传入当次战斗 kind（land/sea）记入窗口条目，15346《自由法国》反击须按同一地形发起。 */
 	if (faction_of_nation(nation) === 'allies')
-		try { arm_status_instant(game, 'after_ally_battle', nation, space) } catch (e) { game.log.push('arm after_ally_battle 错误：' + e.message) }
+		try { arm_status_instant(game, 'after_ally_battle', nation, space, kind) } catch (e) { game.log.push('arm after_ally_battle 错误：' + e.message) }
 	/*
 	 * 【2026-10-07 苏联增强卡】增强卡(ECHO)的 'after_battle' 窗口。
 	 * 挂在【同一个派发点】（与德国 15253 闪电战 / 法国 15346 自由法国 的
@@ -9166,7 +9194,16 @@ function run_status_effect(game, nation, card_id, tr, arg, ctxSpace) {
 
 	/* ---------- 战斗 ---------- */
 	if (ef.kind === 'battle') {
-		const kind = ef.battle || 'land'
+		/*
+		 * 【B72】未显式声明 battle 的状态卡（如 15346《自由法国》effect={kind:'battle'}），
+		 * 反击须按【触发它的那场战斗地形】发起：陆战打陆地、海战打海域。
+		 * arm_after_battle_status 已把当次 kind 记入 status_instant entry.battleKind；
+		 * 这里从同一 entry 读回，与"武装瞬间"同源（action_activate_status 已按 card_id 定位 entry）。
+		 * 优先级：卡配置显式 battle（15338 land / 15339 sea）> 窗口记录的 battleKind > 默认 land。
+		 * 无窗口（autobahn/主动 run 等）时 entry 不存在，仍回落 land，老行为不变。
+		 */
+		const _winEntry = (game.status_instant || []).find(x => x.card_id === card_id)
+		const kind = ef.battle || (_winEntry && _winEntry.battleKind) || 'land'
 		/* 战斗地区优先级（2026-10-16 修复）：
 		 *   ① 玩家【显式选了地区】（arg.space，如 15338/15339 点意大利/西欧发起陆战）
 		 *      —— 必须优先，忽略持久的 game.last_battle（见下方踩坑）。
