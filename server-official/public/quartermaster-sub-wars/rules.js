@@ -14746,35 +14746,43 @@ const ECHO_EFFECTS = {
 							data.name_of(target) + '发起1次陆战',
 					}
 				}
+				/* 【B74】第一步先算候选、无候选则不征召：
+				 * 旧写法先 recruit_piece 再判候选，周边无敌占区时空 cands 直接 skip，
+				 * 但苏军已落地 -> 白嫖一支苏军 + 代价未付 + 委托残留 played=false。
+				 * 候选口径（玩家 2026-12-17 拍板）= 相邻陆地中「无棋子的空地」或
+				 * 「有敌方阵营棋子（含仅敌空军）」，排除纯友方占领格；
+				 * do_battle(target_piece=null) 引擎已支持空打（含中立检查），卡面也未限定敌占区。
+				 * 连通性仍走 get_connections 唯一枢纽。 */
+				const _myFaction = faction_of_nation('苏联')
+				const cands = []
+				for (const nb of get_connections(game, sp, _myFaction)) {
+				const i = Number(nb)
+				const s = data.spaces[i]
+				if (!s || s.terrain !== 'land') continue
+				if (pieces_on(game, i).length === 0 ||
+					pieces_on(game, i).some(p => faction_of_nation(game.piece_nation[p]) !== _myFaction))
+					cands.push(i)
+				}
+				if (!cands.length)
+				return { ok: true, skip: true, desc: '周边无可选空地或敌占陆地供苏军进攻' }
 				/* 第一步：在战斗地区（中国东北）征召 1 支苏联陆军（参考 15325 建/征召后立刻用新单位作战） */
 				const rc = recruit_piece(game, '苏联', 'army', sp)
 				if (!rc.ok)
-					return { ok: true, skip: true, desc: '无法在' + data.name_of(sp) + '征召陆军：' + rc.reason }
+				return { ok: true, skip: true, desc: '无法在' + data.name_of(sp) + '征召陆军：' + rc.reason }
 				refresh(game)
 				const newP = Object.keys(game.location).find(p =>
-					game.piece_nation[p] === '苏联' && game.piece_type[p] === 'army' &&
-					game.location[p] === sp)
+				game.piece_nation[p] === '苏联' && game.piece_type[p] === 'army' &&
+				game.location[p] === sp)
 				if (!newP)
-					return { ok: true, skip: true, desc: '在' + data.name_of(sp) + '征召陆军后未找到该部' }
-				/* 候选：与中国东北相邻的敌占陆地（由玩家点选），用新苏军发起陆战 */
-				const cands = []
-				for (const nb of get_connections(game, sp, faction_of_nation('苏联'))) {
-					const i = Number(nb)
-					const s = data.spaces[i]
-					if (!s || s.terrain !== 'land') continue
-					if (pieces_on(game, i).some(p => faction_of_nation(game.piece_nation[p]) !== faction_of_nation('苏联')))
-						cands.push(i)
-				}
-				if (!cands.length)
-					return { ok: true, skip: true, desc: '已征召苏陆军于' + data.name_of(sp) + '，但周边无敌方占领区可进攻' }
+				return { ok: true, skip: true, desc: '在' + data.name_of(sp) + '征召陆军后未找到该部' }
 				/* 【B73】暂存新棋子 id 到 gathered（= handler 的 off.arg，同源），供第二步读取。
 				 * 旧写死 find(kind==='special') 窗口；B61 加 watch:true 后武装走 generic
 				 * （offer_armed_effects 抢先），special 不再建立 -> newPiece 丢失 ->
 				 * 第二步重跑第一步报「中国东北已有本国部队」。 */
 				if (gathered) gathered.newPiece = newP
 				return {
-					need: 'space', candidates: cands, pick: 1, pickMin: 1,
-					desc: '已在' + data.name_of(sp) + '征召1支苏联陆军，请选择其进攻的相邻敌占区',
+				need: 'space', candidates: cands, pick: 1, pickMin: 1,
+				desc: '已在' + data.name_of(sp) + '征召1支苏联陆军，请选择其进攻的相邻地区',
 				}
 			},
 		},
