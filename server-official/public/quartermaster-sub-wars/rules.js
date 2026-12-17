@@ -11122,7 +11122,14 @@ function eliminate_piece(game, nation, space, target_piece, opt) {
 	/* 【2026-10-16】17749 轴心协定：登记真实击杀信用 */
 	axis_pact_register(game, nation, space, victim)
 	note_removed(game, vNation, 1)
-	for (const air of killedAirs) { delete game.location[air]; note_removed(game, vNation, 1) }
+	/*
+	 * 【2026-12-17 · B76】连带消灭的同国空军改走 B10/B58 的三路派发：
+	 * 旧实现只 delete，17811《雅科夫列夫设计局》（"苏空军被移除后补机"）
+	 * 在"直接消灭带机苏军"这条路径上永远收不到 piece_removed 窗口。
+	 * remove_air_with_piece_removed 已含 delete + note_removed + refresh + 三路派发，
+	 * 不重复计数；与战斗掉机（do_battle/seize_air）路径对齐。
+	 */
+	for (const air of killedAirs) remove_air_with_piece_removed(game, air, space, nation)
 	refresh(game)
 
 	/*
