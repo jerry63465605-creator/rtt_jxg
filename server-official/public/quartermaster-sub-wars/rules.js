@@ -33894,8 +33894,19 @@ function action_play_card(game, side, current, arg) {
 		if (chk.extra) {
 			const ep = game.extra_play
 			const srcName = ep ? ep.source_name : '?'
-			game.log.push('【' + nation + '】因《' + srcName + '》的【额外打出】：《' +
-				(c ? c.name : card_id) + '》')
+			/*
+			 * 【2026-12-17 · 第七节第 5 条】暗置响应牌的牌面对对手保密：
+			 * game.log 双方共享，旧写法无条件写《卡名》，意大利国家技能
+			 * （grant.filter='status_response'）额外打出响应牌时会把暗置牌
+			 * 卡名泄露给所有人。RESPONSE 改走 FACEDOWN_DESC 保密文案（不写卡名），
+			 * 其余类型（状态/事件/基本卡本就是明牌）保持原样。
+			 */
+			if (c && c.type === 'RESPONSE')
+				game.log.push('【' + nation + '】因《' + srcName + '》的【额外打出】：' +
+					FACEDOWN_DESC.hand)
+			else
+				game.log.push('【' + nation + '】因《' + srcName + '》的【额外打出】：《' +
+					(c ? c.name : card_id) + '》')
 			consume_extra_play(game, nation)
 			/*
 			 * 【2026-10-08】17721 钢铁条约：意大利打出响应卡后，链式挂起给德国。
