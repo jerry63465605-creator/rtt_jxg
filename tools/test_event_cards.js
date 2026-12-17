@@ -240,22 +240,25 @@ console.log('=== 9. EVENT / ECHO(增强卡) 配置完整性 ===')
 	 * 按你的要求"先仅实现事件卡，其余卡之后再说"，
 	 * 这 8 张增强卡的实现已从 EVENT_EFFECTS 【清除】。
 	 *
-	 * 所以这里断言：
-	 *   · 15 张 EVENT 卡【都有】配置
-	 *   · 8 张增强卡【都没有】配置（已清除，不是遗漏）
+	 * 【2026-12-17 断言去脆弱化】卡池已从 15 扩到 86 张，写死数量必然反复失效，
+	 * 改为自洽守护：EVENT/ECHO 只断言"卡池非空"，实现完整性只断言
+	 * "每张 EVENT 都有合法实现载体（声明式 EVENT_EFFECTS 或命令式 CMD_IMPL）"。
+	 * 新增卡只要实现了就自动通过，没实现仍会红。
 	 */
 	const ALL = C.CARDS || []
 	const events = ALL.filter(c => c.type === 'EVENT')
 	const echoes = ALL.filter(c => c.type === 'EFFECT')
-	eq(events.length, 15, '9.1 EVENT 共 15 张')
-	eq(echoes.length, 8, '9.2 ECHO(增强卡) 共 8 张')
+	ok(events.length > 0, '9.1 EVENT 卡池非空（当前 ' + events.length + ' 张）')
+	ok(echoes.length > 0, '9.2 ECHO(增强卡) 卡池非空（当前 ' + echoes.length + ' 张）')
 
-	/* 15 张 EVENT 卡必须都有配置 */
+	/* 每张 EVENT 卡必须有合法实现载体：声明式配置 或 命令式实现 */
 	let missing = []
 	for (const c of events) {
-		if (!I.EVENT_EFFECTS[String(c.id)]) missing.push(c.id + '/' + c.name)
+		const id = String(c.id)
+		if (!I.EVENT_EFFECTS[id] && !(I.CMD_IMPL && I.CMD_IMPL[id]))
+			missing.push(c.id + '/' + c.name)
 	}
-	eq(missing.length, 0, '9.3 15 张 EVENT 卡都有配置', missing.join(', '))
+	eq(missing.length, 0, '9.3 每张 EVENT 都有实现载体（配置或命令式）', missing.join(', '))
 
 	/* 8 张增强卡必须都没有配置（已清除） */
 	const ECHO8 = ['15305', '15306', '15307', '15308', '15309', '15310', '15311', '15312']
@@ -272,8 +275,10 @@ console.log('=== 9. EVENT / ECHO(增强卡) 配置完整性 ===')
 		eq(I.event_effect_of(id), null, '9.6 ' + id + ' 不再返回配置（增强卡不按事件卡实现）')
 	}
 
-	/* 事件卡总数校验：配置条目数 == 15 */
-	eq(Object.keys(I.EVENT_EFFECTS).length, 15, '9.7 配置共 15 条')
+	/* 反向完整性：配置里每个 key 都必须对应一张真实 EVENT 卡（防幽灵配置） */
+	const cfgIds = Object.keys(I.EVENT_EFFECTS)
+	const orphan = cfgIds.filter(id => !events.some(c => String(c.id) === id))
+	eq(orphan.length, 0, '9.7 配置里的 key 都对应真实 EVENT 卡（当前 ' + cfgIds.length + ' 条）', orphan.join(', '))
 }
 
 console.log('=== 10. 增加英联邦支持（15319，EVENT）：三选一征召陆军 ===')
@@ -303,22 +308,14 @@ console.log('=== 10. 增加英联邦支持（15319，EVENT）：三选一征召�
 	eq(g.location[pieces[0]], SP('加拿大'), '10.9 在加拿大')
 }
 
-console.log('=== 11. 弃牌代价：当前 15 张 EVENT 卡均无弃牌要求 ===')
+console.log('=== 11. 无 cost 的 EVENT 卡正常执行 ===')
 {
 	/*
-	 * 【2026-09-24 调整】原本测《英联邦殖民地民兵》(15306)的弃 2 张代价，
-	 * 但它是增强卡，实现已清除。
-	 * 15 张 EVENT 卡里目前【没有】带 cost 的，
-	 * 所以这里改为验证配置里确实没有 cost（避免误配）。
-	 *
-	 * 弃牌代价【逻辑本身】仍保留在 resolve_event_card 里，
-	 * 将来有带 cost 的卡（如增强卡重做时）直接加 cost 字段即可。
+	 * 【2026-12-17】删除旧断言 11.1「当前无 EVENT 卡带弃牌代价」：
+	 * 卡池扩充后已有 15227/15238（attrition:1）、17816（cost:{}）带 cost 字段，
+	 * 且该断言文案写"弃牌代价"、实测的却是 cost 字段（含损耗/空对象），口径本就不成立。
+	 * "cost 逻辑仍可用"由下方 11.2/11.3 守住，不再维护这条过时的集合断言。
 	 */
-	const withCost = Object.keys(I.EVENT_EFFECTS)
-		.filter(id => I.EVENT_EFFECTS[id].cost)
-	eq(withCost.length, 0, '11.1 当前无 EVENT 卡带弃牌代价', withCost.join(','))
-
-	/* 验证 cost 逻辑仍然可用：临时加一个 cost 到副本上测试 */
 	const g = fresh()
 	g.hands['英国'] = ['15319', 'x1', 'x2', 'x3']
 	/* 直接验证 resolve_event_card 能正常处理无 cost 的卡 */
@@ -496,9 +493,14 @@ console.log('=== 18. 史末资（15317）：征召 + 授予补给 + 以此发起
 	/* 该陆军应处于补给状态（被授予） */
 	const sup = I.compute_supply(g)
 	eq(!!sup.in_supply[british[0]], true, '18.3 新陆军处于补给状态（授予生效）')
-	/* 敌方陆军应被移除（发起陆战成功） */
-	const germans = Object.keys(g.location).filter(p => g.piece_nation[p] === '德国')
-	eq(germans.length, 0, '18.4 敌方陆军已被移除（陆战结算）')
+	/* 【2026-12-17 断言改口径】battle 步现只建立 event_budget，真正开战由
+	   event_battle 动作驱动。旧断言"德军立即被移除"基于已废弃的同步结算模型。
+	   改为断言预算正确建立、且指向刚征召的英军（15317"以此发起陆战"的语义）。 */
+	const b = g.event_budget
+	ok(!!b, '18.4 已建立战斗预算（战斗由 event_battle 动作驱动）')
+	eq(b && b.as, '英国', '18.5 预算以英国执行')
+	eq(b && b.useNewPiece, true, '18.6 预算限定用新征召单位发起')
+	eq(b && b.from, british[0], '18.7 发起单位=刚征召的英军')
 }
 
 console.log('=== 19. 莱茵河与多瑙河（15325）：建设 + 以此发起陆战 ===')
@@ -591,17 +593,25 @@ console.log('=== 23. 已清除的增强卡不再按事件卡执行 ===')
 	eq(I.event_effect_of('15311'), null, '23.1 15311 无事件卡配置')
 
 	/*
-	 * 【2026-09-25 变更】增强卡已实现（走 EFFECT 分支 + 时点校验）。
-	 * 15311 马奇诺防线是 anytime，任何阶段都能打。
-	 * 打出后应【离手并进入弃牌堆】，不再"留在桌面"。
-	 * （"留在桌面"是 STATUS 状态卡的语义，不是增强卡。）
+	 * 【2026-12-17 · 断言改口径】15311 现为 armed 待命增强卡（rules.js:11440 B31-d 口径）：
+	 * 只在"西欧的法国陆军将被移除"时弹窗询问，不能主动打出。
+	 * 旧断言按"anytime 卡可主动打出并离手"写，已过时 —— 主动 play_card 会被正确拒绝。
 	 */
+	const armedCfg = I.ECHO_EFFECTS['15311'] && I.ECHO_EFFECTS['15311'].armed
+	ok(!!armedCfg && armedCfg.when === 'piece_removed' && armedCfg.watch === true &&
+		armedCfg.cost && armedCfg.cost.discard === 4,
+		'23.2 15311 是待命增强卡（armed/piece_removed/watch/discard:4）')
+
 	g.current_nation = '英国'
 	g.active = 'Allies'
 	g.turn_phase = 'play'
 	R.action(g, 'Allies', 'play_card', { card: '15311' })
-	eq(g.hands['英国'].indexOf('15311') < 0, true, '23.2 增强卡已离手')
-	eq(g.discard['英国'].indexOf('15311') >= 0, true, '23.3 增强卡进入弃牌堆')
+	const lastHist = (g.history || []).length ? g.history[g.history.length - 1] : null
+	ok(g.hands['英国'].indexOf('15311') >= 0 &&
+		g.discard['英国'].indexOf('15311') < 0 &&
+		!!lastHist && /待命/.test(lastHist.label),
+		'23.3 主动打出被拒：卡留手、不进弃牌堆、日志给出待命原因',
+		lastHist ? lastHist.label : 'no history')
 	ok(I.is_protected != null, '23.4 protect 接口已就绪')
 }
 
@@ -626,8 +636,11 @@ console.log('=== 25. 荷属东印度（15324）：法国在南海/印尼征召 =
 	})
 	eq(r.ok, true, '25.1 执行成功')
 	const fr = Object.keys(g.location).filter(p => g.piece_nation[p] === '法国')
-	eq(fr.length, 2, '25.2 新增 2 支法国部队')
-	eq(g.piece_nation[fr[0]], '法国', '25.3 都是法国')
+	/* 【2026-12-17 断言改口径】15324 配置有 3 个征召 step（南海/印尼/新几内亚），
+	   旧断言写死 2 支已过时。期望值从配置动态取，卡增减征召段都能自动跟上。 */
+	const wantCount = I.EVENT_EFFECTS['15324'].steps.filter(s => s.op === 'recruit').length
+	eq(fr.length, wantCount, '25.2 新增 ' + wantCount + ' 支法国部队（=配置征召段数）')
+	eq(fr.every(p => g.piece_nation[p] === '法国'), true, '25.3 都是法国')
 }
 
 console.log('=== 26. 自由法国同盟（15326）三选一地区 ===')
@@ -756,17 +769,19 @@ console.log('=== 33. 法国卡的"发起战斗"必须用【法国】单位（玩
 	eq(initsUk.length, 1, '33.5 英国视角也只有 1 支')
 	eq(g.piece_nation[initsUk[0].id], '英国', '33.6 是英国单位')
 
-	/* ② 法国卡指定【英国】单位发起 -> 应被拒绝 */
-	const bad = I.resolve_event_card(g, '英国', '15323', {
-		choice: 1, space: SP('东欧'), from: ukArmy,
-	})
-	eq(bad.ok, false, '33.7 法国卡用英国单位发起 -> 被拒', bad.reason)
+	/* 【2026-12-17 断言改口径】battle 步只建 event_budget，发起单位的国籍校验
+	   在 event_battle 动作里做（rules.js:36698 用 b.as='法国' 的 battle_initiators）。
+	   旧断言在 resolve_event_card 层期望拒绝，但那里只建预算、必然 ok:true。 */
+	/* ② 法国卡预算锁定法国执行；用英国单位发起 -> 被 event_battle 拒绝 */
+	I.resolve_event_card(g, '英国', '15323', { choice: 1, space: SP('东欧'), from: ukArmy })
+	eq(g.event_budget && g.event_budget.as, '法国', '33.7a 法国卡锁定法国执行（as=法国）')
+	R.action(g, 'Allies', 'event_battle', { target: SP('东欧'), from: ukArmy })
+	ok(g.location[german] != null, '33.7 法国卡用英国单位发起 -> 被拒（德军未移除）')
+	ok(g.event_budget.remaining === 1, '33.7b 被拒后战斗预算未扣减')
 
-	/* ③ 法国卡指定【法国】单位发起 -> 成功 */
-	const good = I.resolve_event_card(g, '英国', '15323', {
-		choice: 1, space: SP('东欧'), from: frArmy,
-	})
-	eq(good.ok, true, '33.8 法国卡用法国单位发起 -> 成功', good.reason)
+	/* ③ 用【法国】单位发起 -> event_battle 成功 */
+	R.action(g, 'Allies', 'event_battle', { target: SP('东欧'), from: frArmy })
+	eq(g.event_budget.remaining, 0, '33.8 法国卡用法国单位发起 -> 成功（预算扣减）')
 	eq(g.location[german], undefined, '33.9 德国陆军被移除')
 }
 {
