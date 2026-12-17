@@ -3125,7 +3125,13 @@ function update_armed_offer_box() {
 					 * 【2026-11-11】补 name：update_echo_discard_box 的标题用 pd.card.name，
 					 * 旧代码只传 {id} 会渲染成「《undefined》」（所有 armed 弃牌代价都受影响）。
 					 */
-					pending_echo_discard = { card: { id: c.card, name: c.name }, need_targets: null, drop: [], limit: dis, filter: (c.cost && c.cost.filter) || null, armed: true, armed_card: c.card }
+					/*
+					 * 【B9】代价归属国快照：armed 拦截窗（如英国 15352 布莱切利园）的
+					 * 代价由【窗口持有国】付，而非当前行动国（my_nation 常仍是美国）。
+					 * 存下 ao.nation 供 update_echo_discard_box 按同源取该国手牌，
+					 * 否则会列出美国手牌 -> drop 与服务端 owner=英国 不匹配 -> 卡死。
+					 */
+					pending_echo_discard = { card: { id: c.card, name: c.name }, need_targets: null, drop: [], limit: dis, filter: (c.cost && c.cost.filter) || null, armed: true, armed_card: c.card, payerNation: ao.nation || null }
 					render_ask_box(null, null, null)
 					ask_state = null
 					update_echo_discard_box()
@@ -5357,7 +5363,15 @@ function update_echo_discard_box() {
 	if (!grid)
 		return
 	grid.innerHTML = ""
-	const allHand = (view.hands[view.my_nation] && view.hands[view.my_nation].cards) || []
+	/*
+	 * 【B9】armed 拦截代价按【窗口持有国】取手牌，而非 my_nation：
+	 * 三层拦截链里英国 15352 开窗时当前行动国仍是美国，my_nation=美国，
+	 * 旧写法列出美国手牌 -> 玩家点的 drop 不在服务端 game.hands['英国'] 里 ->
+	 * "需先选择 1 张手牌"卡死。payerNation 在设置框时由服务端下发的 ao.nation 快照同源取得。
+	 * 非 armed 场景（ECHO/状态卡自身代价）仍用 my_nation，行为不变。
+	 */
+	const _payer = (pd.armed && pd.payerNation) || view.my_nation
+	const allHand = (view.hands[_payer] && view.hands[_payer].cards) || []
 	const hand = allHand.filter(c => {
 		if (wantBuild)
 			return String(c.type || '').toUpperCase() === 'BASIC' && c.name === '建设陆军'
