@@ -3086,7 +3086,7 @@ const CARDS = [
   "id": 17900,
   "deck": "SUPP",
   "name": "八月风暴",
-  "type": "STATUS",
+  "type": "EFFECT",
   "ops": null,
   "text": "<中国东北>被友方国家攻击后，弃置1张[建设陆军]：在战斗地区征召苏联陆军，以此陆军发起1次陆战。",
   "img": "sheet179_r0_c0.png",

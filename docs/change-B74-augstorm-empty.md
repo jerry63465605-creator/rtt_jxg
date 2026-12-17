@@ -50,5 +50,5 @@ B73 已修让权回归（newPiece 同源 + played 置位），本条是 B73 文�
 
 - **纯友方占领格**：按玩家口径排除（不进候选）——相邻全是友军占领时无候选，卡 skip、不征召、不白嫖，符合预期。
 - **中立国限制**：苏联中立时 `do_battle` 空打仍过中立检查——enemies 含德/意但缺日本（不覆盖整个敌对阵营），故对日本方向空打放行，与 `docs/change-neutral-su-japan.md` 口径一致；对已覆盖全体敌国的中立国（如美国）空打仍拒。
-- **卡类别 `type:'STATUS'`**：`card_effect_of('17900')` 仍返回 null（实现在 `ECHO_EFFECTS`，分派按 type）。armed 路径直查 `ECHO_EFFECTS` 不受影响；已单开后续待办，本条不动。
+- **卡类别 `type:'STATUS'`**：本条未改；已在 B75（2026-12-17）把 `cards.js` 的 type 改为 `EFFECT`，`card_effect_of('17900')` 现返回 `ECHO_EFFECTS['17900']`。
 - 本条只覆盖 17900 第一步候选与征召顺序；B73 的让权归还（played/finish）保持不变。
