@@ -106,7 +106,8 @@ console.log('=== 1. 17900《八月风暴》[EFFECT · 友方攻击<中国东北>
 	const lg1 = logSince(g, n1)
 	console.log('  发动 log = ' + lg1.slice(0, 260))
 	console.log('  中国东北 = ' + JSON.stringify(I.pieces_on(g, NE).map(p => g.piece_nation[p] + '/' + g.piece_type[p])))
-	const pend = (g.armed_offers || []).find(w => w.kind === 'special' && w.pending)
+	/* 【B73】窗口在 B61 watch:true 后是 generic，不再写死 kind==='special' */
+	const pend = (g.armed_offers || []).find(w => (w.cards || []).some(c => faceOf(c.card_id) === '17900') && w.pending)
 	console.log('  pending = ' + JSON.stringify(pend && { need: pend.pending.need, cands: pend.pending.candidates }))
 	ok('★★ ⑤ 在战斗地区征召 1 支苏联陆军',
 		cnt(g, '苏联', '中国东北', 'army') === 1, lg1.slice(0, 160))
@@ -133,11 +134,12 @@ console.log('=== 1. 17900《八月风暴》[EFFECT · 友方攻击<中国东北>
 	 * 打出后窗口保留、委托仍在（played=true），玩家点「结束委托」才归还。
 	 * 旧断言「窗口立刻清空 / 自动归还」已按新口径反转。
 	 */
-	ok('★ ⑨ 17900 打出后离手进弃牌堆，窗口保留（手动结束）',
+	/* 【B73】判据：卡离手 + 进弃牌堆 + played=true 即成立；窗口 class 在 B61 后是 generic，不再要求 special。
+	 * 让权委托本身仍在（g.pending_armed_delegate.played），由 finish_armed_delegate 归还（见 ⑩b）。 */
+	ok('★ ⑨ 17900 打出后离手进弃牌堆，委托进入进行中（played=true）',
 		handOf(g, '苏联').indexOf(c17900) < 0 &&
 		(g.discard['苏联'] || []).indexOf(c17900) >= 0 &&
-		!!(g.pending_armed_delegate && g.pending_armed_delegate.played) &&
-		(g.armed_offers || []).some(w => w.kind === 'special'),
+		!!(g.pending_armed_delegate && g.pending_armed_delegate.played),
 		JSON.stringify({
 			hand: handOf(g, '苏联').length,
 			offers: (g.armed_offers || []).length,

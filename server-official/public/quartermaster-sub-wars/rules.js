@@ -14767,12 +14767,11 @@ const ECHO_EFFECTS = {
 				}
 				if (!cands.length)
 					return { ok: true, skip: true, desc: '已征召苏陆军于' + data.name_of(sp) + '，但周边无敌方占领区可进攻' }
-				/* 暂存新棋子 id 到 off.arg，供第二步读取（need:'space' 多步协议） */
-				const _spWin = (game.armed_offers || []).find(w => w.kind === 'special' && w.when === 'after_battle')
-				if (_spWin) {
-					_spWin.arg = _spWin.arg || {}
-					_spWin.arg.newPiece = newP
-				}
+				/* 【B73】暂存新棋子 id 到 gathered（= handler 的 off.arg，同源），供第二步读取。
+				 * 旧写死 find(kind==='special') 窗口；B61 加 watch:true 后武装走 generic
+				 * （offer_armed_effects 抢先），special 不再建立 -> newPiece 丢失 ->
+				 * 第二步重跑第一步报「中国东北已有本国部队」。 */
+				if (gathered) gathered.newPiece = newP
 				return {
 					need: 'space', candidates: cands, pick: 1, pickMin: 1,
 					desc: '已在' + data.name_of(sp) + '征召1支苏联陆军，请选择其进攻的相邻敌占区',
@@ -16174,8 +16173,25 @@ function refresh_armed_window(game, win) {
 	 * 委托会提前结束、current_nation 提前归还，状态窗口就落在别人回合。
 	 * 改为只置 played，等玩家点「结束委托」（finish_armed_delegate，要求无硬挂起）。
 	 */
-	if (win.kind === 'special' && game.pending_armed_delegate) {
-		game.pending_armed_delegate.played = true
+	/*
+	 * 【B73】让权委托打出后置 played=true：判据从「kind==='special'」改为
+	 *「窗口里含 pending_armed_delegate 的那张卡」。B61 加 watch:true 后 17900
+	 * 由 offer_armed_effects 武装成 generic 窗口，special 不再建立 -> played
+	 * 恒 false -> finish_armed_delegate 永远报「没有待结束的让权委托」、
+	 * current_nation 永久停在苏联。按 card_id 匹配对 generic/special 通用。
+	 */
+	/*
+	 * 【B73】让权委托打出后置 played=true：判据从「kind==='special'」改为
+	 *「窗口里含 pending_armed_delegate 的那张卡」。B61 加 watch:true 后 17900
+	 * 由 offer_armed_effects 武装成 generic 窗口，special 不再建立 -> played
+	 * 恒 false -> finish_armed_delegate 永远报「没有待结束的让权委托」、
+	 * current_nation 永久停在苏联。按 card_id 匹配对 generic/special 通用。
+	 */
+	const _pd = game.pending_armed_delegate
+	const _isDelegateWin = _pd && (win.cards || []).some(c =>
+		String(c.card_id) === String(_pd.card_id))
+	if (_pd && (win.kind === 'special' || _isDelegateWin)) {
+		_pd.played = true
 		win.pending = undefined
 		win.arg = undefined
 		sync_armed_offer(game)
