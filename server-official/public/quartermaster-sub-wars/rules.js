@@ -11819,6 +11819,12 @@ function is_protected(game, piece) {
 	return has_modifier(game, 'protect', piece)
 }
 
+/*
+ * 【2026-12-19】17729 卡佩里尼可打出的卡型（卡面「[基本卡][状态卡][经济战]」）。
+ * 改为真实重打范式后，view.playable 与 action 打出口共用这份白名单，避免两处漂移。
+ */
+const ITALY_CHAIN_PLAYABLE = ['BASIC', 'STATUS', 'ECON']
+
 const EVENT_EFFECTS = {
 	/* ================= 苏联 EVENT 卡（2026-10-06）=================
 	 * 以下 13 张（另 17817 走 play_card 特例）：
@@ -31395,7 +31401,16 @@ exports.view = function (state, current) {
 							name: c ? c.name : ch.pickedCard,
 							type: c ? c.type : null,
 							nation: ch.pickedNation,
-							playable: !!c && c.type === 'BASIC',
+							/*
+							 * 【2026-12-19】卡佩里尼卡面「打出该[基本卡][状态卡][经济战]」——
+							 * 三型都可打出。改为真实重打（牌回手牌 + 一次性免费额外打出 +
+							 * 客户端 on_click_hand_card 真实出牌），故 playable 只判三型白名单，
+							 * 不再写死 BASIC。此刻额外打出权尚未授予（要在玩家点「打出」后才
+							 * grant），所以不能像 us_replay_playable 那样依赖 check_phase 的
+							 * extra_play 放行；三型白名单即为卡面授权，实际打出时 phase 会被
+							 * 设成当前阶段、由真实 play_card 统一裁决。
+							 */
+							playable: !!c && ITALY_CHAIN_PLAYABLE.indexOf(c.type) >= 0,
 							/*
 							 * 【2026-10-27】补卡面信息：客户端据此渲染【具体卡面】
 							 * （build_card_elt 需要 img，悬停提示需要 text）。
@@ -31411,10 +31426,28 @@ exports.view = function (state, current) {
 						pickedNation: ch.pickedNation,
 						pickedCard: picked,
 						sub: ch.sub,
+						/*
+						 * 【2026-12-19】真实重打后等玩家点「结束本步」推进链。
+						 * awaitingPlay.played = 免费牌已真实打出；can_finish 由服务端同源闸门给出，
+						 * 客户端不自己判（避免与其它挂起漂移）。
+						 */
+						awaitingPlay: ch.awaitingPlay || null,
+						canFinish: italy_chain_can_finish(game) &&
+							!!(ch.awaitingPlay && faction_of_nation(ch.awaitingPlay.nation) === side),
 						/* 客户端据此区分"我在处置"还是"等对手处置" */
 						mine: visible,
 					}
 					})(),
+				/* 【2026-12-19】卡佩里尼真实重打的接手信号（仿 us_replay_armed）：
+				   牌已回手牌 + 授予免费额外打出，客户端收到新 token 时按真实流程打出。 */
+				italy_chain_armed: (function () {
+					const dg = game.italy_chain_armed
+					if (!dg) return null
+					const ch0 = game.delegate
+					const nat = ch0 && ch0.awaitingPlay ? ch0.awaitingPlay.nation : null
+					if (!nat || faction_of_nation(nat) !== side) return { waiting_for: nat || '德国' }
+					return { card: dg.card, token: dg.token }
+				})(),
 				italy_german_draw: (function () {
 				if (!game.delegate || game.delegate.mode !== 'german_draw') return null
 				const handCount = (game.hands && game.hands['德国']) ? game.hands['德国'].length : 0
@@ -32908,20 +32941,32 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 	 * 【2026-10-08】17729 卡佩里尼：轴心依次链，等待当前待处置国处置抽到的牌。
 	 */
 	if (game.delegate && game.delegate.mode === 'order') {
-		const cur = game.delegate.pickedNation
-		const sub = game.delegate.sub
+		const ch = game.delegate
+		const cur = ch.pickedNation
+		const sub = ch.sub
 		/* 等待响应结算：没有待处置牌，也不放行 17729 的选择动作（否则点了静默失败） */
-		if (game.delegate.waiting_response && !cur) {
+		if (ch.waiting_response && !cur) {
 			game.block_reason = 'italy_chain: 《卡佩里尼》等待响应结算后继续'
 			return { log: 1 }
 		}
 		game.block_reason = 'italy_chain: 《卡佩里尼》等待【' + (cur || '?') + '】处置抽到的牌'
-		if (cur && faction_of_nation(cur) === side && (sub || game.delegate.pickedCard))
-			return {
-				resolve_italy_chain: sub ? 0 : 1,
-				resolve_italy_play: sub ? 1 : 0,
-				log: 1,
+		if (cur && faction_of_nation(cur) === side) {
+			/*
+			 * 【2026-12-19 真实重打】awaitingPlay：牌已回手牌，等当前国真实打出。
+			 * 必须放行 play_card（否则免费牌打不出去 —— 白名单死锁，见 pitfalls #18），
+			 * 以及无挂起时的 finish_italy_chain（结束本步推进下一位）。
+			 */
+			if (ch.awaitingPlay) {
+				const acts = { log: 1 }
+				if (!ch.awaitingPlay.played) acts.play_card = 1
+				if (italy_chain_can_finish(game)) acts.finish_italy_chain = 1
+				return acts
 			}
+			/* 旧 sub 路径（未迁移的残存状态）：保留 resolve_italy_play */
+			if (sub) return { resolve_italy_play: 1, log: 1 }
+			/* 选处置方式阶段：打出/置顶/弃置 */
+			if (ch.pickedCard) return { resolve_italy_chain: 1, log: 1 }
+		}
 		return { log: 1 }
 	}
 	/*
@@ -33935,6 +33980,18 @@ function action_play_card(game, side, current, arg) {
 				game.log.push('【' + nation + '】因《' + srcName + '》的【额外打出】：《' +
 					(c ? c.name : card_id) + '》')
 			consume_extra_play(game, nation)
+			/*
+			 * 【2026-12-19】卡佩里尼真实重打：这张免费牌已被被委托国真实打出，
+			 * 记 played 供「结束本步」按钮（finish_italy_chain）判定能否推进链；
+			 * 接手信号用毕即清，避免刷新后重复触发 on_click_hand_card。
+			 * 牌效果可能仍挂起（战斗/响应）——由 can_finish 闸门拦住，等结算完才放行。
+			 */
+			if (ep && ep.source === 'italy_chain') {
+				const _ch = game.delegate
+				if (_ch && _ch.mode === 'order' && _ch.awaitingPlay)
+					_ch.awaitingPlay.played = true
+				game.italy_chain_armed = null
+			}
 			/*
 			 * 【2026-10-08】17721 钢铁条约：意大利打出响应卡后，链式挂起给德国。
 			 * 意大利与德国同属 AXIS，set_pending_armed_delegate 不会切 current_nation，
@@ -37665,20 +37722,43 @@ function action_resolve_italy_chain(game, side, current, arg) {
 		const choice = (arg && arg.choice) || 'discard'
 		const c = inst_card(String(inst_card_id(cid)))
 		if (choice === 'play') {
-			if (c && c.type === 'BASIC') {
-				/* 进入"选目标"子状态，暂停链，等待 resolve_italy_play */
-				game.current_nation = nat
-				ch.sub = { kind: 'play', nation: nat, card: cid }
-				game.log.push('【' + nat + '】抽到《' + (c ? c.name : cid) + '》并选择打出（请在地图选择位置）')
-				return game
+			/*
+			 * 【2026-12-19 真实重打范式】卡面「打出该[基本卡][状态卡][经济战]」三型都可打。
+			 * 照 17528《广阔的资源》做法：牌从弃牌堆捡回手牌 + 授予一次性免费额外打出
+			 * （filter:'card' 只限这一实例）+ 下发接手信号，由客户端 on_click_hand_card
+			 * 按【真实 play_card 流程】打出。这样 BASIC/STATUS/ECON（及拦截/时点/国家技能钩子）
+			 * 全部与真实出牌同源，服务端不再按卡型逐份重放（弃用旧的 resolve_italy_play 路径）。
+			 *
+			 * 链在此【暂停】：不 ch.step++、不 advance。等玩家真实打出这张牌、点
+			 * 「结束本步」按钮（finish_italy_chain，有 can_finish 闸门防止与其它挂起混杂）
+			 * 才推进到下一位。
+			 */
+			if (c && ITALY_CHAIN_PLAYABLE.indexOf(c.type) >= 0) {
+				const di = (game.discard[nat] || []).indexOf(cid)
+				if (di >= 0) game.discard[nat].splice(di, 1)
+				game.hands[nat] = game.hands[nat] || []
+				if (game.hands[nat].indexOf(cid) < 0) game.hands[nat].push(cid)
+				grant_extra_play(game, nat, 'italy_chain', '卡佩里尼',
+					{ phase: game.turn_phase || 'play', filter: 'card', cards: [cid] })
+				/* 接手信号：token 自增，客户端只在新 token 触发一次 on_click_hand_card */
+				ch.awaitingPlay = { nation: nat, card: cid, played: false }
+				game.italy_chain_armed = {
+					card: cid,
+					token: (game._italy_chain_armed_token = (game._italy_chain_armed_token || 0) + 1),
 				}
-				/*
-				* 【2026-10-27 玩家口径】改回写卡名（此前为保密写成 HIDDEN_CARD_DESC）。
-				* 理由：牌已被翻开检视，且处置完成后去向已定；
-				*      玩家要求日志能看到"每个国家抽到什么"，便于复盘。
-				*/
-				game.log.push('【' + nat + '】该牌《' + (c ? c.name : cid) + '》非基本卡，不可经《卡佩里尼》打出，仅可置顶或弃置')
-				} else if (choice === 'decktop') {
+				game.current_nation = nat
+				game.log.push('【' + nat + '】《' + (c ? c.name : cid) +
+					'》已回到手牌，请按正常流程免费打出（完成后点「结束本步」继续）')
+				refresh(game)
+				return game
+			}
+			/*
+			* 【2026-10-27 玩家口径】改回写卡名（此前为保密写成 HIDDEN_CARD_DESC）。
+			* 理由：牌已被翻开检视，且处置完成后去向已定；
+			*      玩家要求日志能看到"每个国家抽到什么"，便于复盘。
+			*/
+			game.log.push('【' + nat + '】该牌《' + (c ? c.name : cid) + '》不可经《卡佩里尼》打出，仅可置顶或弃置')
+			} else if (choice === 'decktop') {
 				const di = (game.discard[nat] || []).indexOf(cid)
 				if (di >= 0) game.discard[nat].splice(di, 1)
 				game.decks[nat] = game.decks[nat] || []
@@ -37693,6 +37773,59 @@ function action_resolve_italy_chain(game, side, current, arg) {
 		ch.pickedCard = null
 		ch.sub = null
 		advance_italy_chain(game)
+		return game
+	}
+}
+
+/*
+ * 【2026-12-19】卡佩里尼「结束本步」闸门（仿 lend_lease_can_finish，8030 附近）。
+ * 三处共用：build_actions 白名单 / exports.action 兜底 / view.can_finish 下发。
+ * 判据：链处于 order 模式、有一张"等待结束"的已打出牌（awaitingPlay.played），
+ * 且没有任何硬挂起。与租借法案同口径：不把 armed_offer / status_instant 这类
+ * 可选窗口算进来 —— 玩家可在结束本步前先发动这几张触发卡。
+ */
+function italy_chain_can_finish(game) {
+	const ch = game.delegate
+	if (!ch || ch.mode !== 'order') return false
+	const ap = ch.awaitingPlay
+	if (!ap || !ap.nation || !ap.played) return false
+	if ((game.response_stack || []).length || (game.response_queue || []).length ||
+		game.pending_battle || game.pending_econ || game.pending_status_play ||
+		game.pending_uranus || game.pending_autobahn || game.pending_autobahn_suspended ||
+		game.pending_theater || game.pending_echo || game.pending_script ||
+		game.pending_trigger || game.pending_response_choice || game.pending_armed_delegate ||
+		game.pending_event_step || game.event_budget || game.us_theater_delegate) return false
+	return true
+}
+
+/* 搬自 do_action 的 `if (action === 'finish_italy_chain')` 分支 */
+function action_finish_italy_chain(game, side, current, arg) {
+	{
+		const ch = game.delegate
+		if (!ch || ch.mode !== 'order') {
+			game.log.push('当前没有待结束的《卡佩里尼》处置')
+			return game
+		}
+		const ap = ch.awaitingPlay || {}
+		const nat = ap.nation || ch.pickedNation
+		if (nat && faction_of_nation(nat) !== side) {
+			game.log.push('现在由【' + nat + '】处置《卡佩里尼》，另一阵营暂不能提交')
+			return game
+		}
+		if (!italy_chain_can_finish(game)) {
+			game.log.push('《卡佩里尼》尚有未结算的挂起，或这张牌还没打出，暂不能结束本步')
+			return game
+		}
+		ch.results.push({ nation: nat, card: ap.card, choice: 'play' })
+		ch.step++
+		ch.pickedNation = null
+		ch.pickedCard = null
+		ch.sub = null
+		ch.awaitingPlay = null
+		game.italy_chain_armed = null
+		game.log.push('【卡佩里尼】' + nat + ' 处置完毕，继续下一位')
+		advance_italy_chain(game)
+		refresh(game)
 		return game
 	}
 }
@@ -40796,6 +40929,7 @@ function do_action(state, current, action, arg) {
 	if (action === 'resolve_us_lend_lease_select') return action_resolve_us_lend_lease_select(game, side, current, arg)
 	if (action === 'resolve_us_lend_lease_play') return action_resolve_us_lend_lease_play(game, side, current, arg)
 	if (action === 'finish_lend_lease') return action_finish_lend_lease(game, side, current, arg)
+	if (action === 'finish_italy_chain') return action_finish_italy_chain(game, side, current, arg)
 
 	if (action === 'resolve_japan_delegate') return action_resolve_japan_delegate(game, side, current, arg)
 

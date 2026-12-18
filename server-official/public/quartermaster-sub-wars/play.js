@@ -1202,6 +1202,8 @@ function update_phase_buttons() {
 	update_us_replay()
 	/* 【2026-10-20】17528 重打接手：牌已回手牌 + 拿到免费额外打出权 */
 	update_us_replay_armed()
+	/* 【2026-12-19】17729 卡佩里尼重打接手：牌已回手牌 + 免费额外打出权 */
+	update_italy_chain_armed()
 	/* 【2026-10-17】17513 战时生产委员会：选状态卡重置 */
 	update_us_wartime_box()
 	update_us_merchant()
@@ -1895,32 +1897,48 @@ function update_italy_chain_box() {
 		return
 	}
 	const pc = ch.pickedCard
+	/*
+	 * 【2026-12-19 真实重打】awaitingPlay：牌已回手牌 + 免费额外打出权已授予，
+	 * 客户端已由 update_italy_chain_armed 触发 on_click_hand_card 走真实出牌。
+	 * 此时不再显示"打出/置顶/弃置"三按钮；牌打完（awaitingPlay.played）且无挂起时，
+	 * 服务端下发 canFinish，这里显示「结束本步」推进到下一位（避免与其它时点混杂）。
+	 */
+	if (ch.awaitingPlay) {
+		italy_chain_active = null
+		italy_chain_sub_started = null
+		/*
+		 * 未打出时：update_italy_chain_armed 已触发 on_click_hand_card 走真实出牌，
+		 * 出牌 UI（模式选择/选目标）由它独占，这里【绝不】render_ask_box 覆盖，否则抢框。
+		 */
+		if (!ch.awaitingPlay.played) return
+		/* 已打出且无挂起：显示「结束本步」推进下一位；仍挂起则只清框不显示按钮 */
+		if (!ch.canFinish) {
+			if (ask_state && ask_state.kind === 'italy_chain') {
+				ask_state = null; render_ask_box(null, null, null)
+			}
+			return
+		}
+		claim_ask_box('italy_chain')
+		render_ask_box('卡佩里尼：' + (ch.pickedNation || '?') + ' 处置《' + pc.name + '》',
+			'已打出，点「结束本步」继续下一位。',
+			[{ label: '结束本步（下一位）', cls: 'primary', onClick: () => {
+				ask_state = null; render_ask_box(null, null, null)
+				send_action('finish_italy_chain', {})
+			} }])
+		return
+	}
 	if (ch.sub) {
 		/*
-		 * 【2026-10-22 修复·《空军力量》经 17729 打出没有生效】
-		 * 旧实现只提示"点地图"，提交的只有 {space}；《空军力量》必需的三选一 mode
-		 * 无处可选，服务端拿不到 mode -> 卡打出了但毫无效果（玩家反馈）。
-		 * 改为复用【真实出牌】的 start_basic_card 流程：
-		 *   · 《空军力量》-> 既有 show_mode_chooser（部署 / 夺取制空权 / 调度）
-		 *   · 发起陆战/海战 -> 既有战斗两步流程（选发起单位）
-		 * 最终提交由 submit_basic_card 路由到 resolve_italy_play（与租借法案同范式）。
+		 * 【2026-12-19】旧 start_basic_card 专用子流程已废弃（改真实重打）。
+		 * 若遇未迁移的残存 sub 状态，兜底发 resolve_italy_chain 避免死锁。
 		 */
 		const cid = pc.card_id || pc.id
-		/* 每帧重贴路由（提交后 cancel_basic_card 会清掉它，但链还没推进时仍应保持） */
-		italy_chain_active = ch.pickedNation || pc.nation || null
-		if (italy_chain_sub_started !== cid) {
-			italy_chain_sub_started = cid
-			start_basic_card({ id: cid, card_id: cid, name: pc.name, type: pc.type })
-		}
 		claim_ask_box('italy_chain_sub')
 		render_ask_box('卡佩里尼：打出《' + pc.name + '》',
-			pending_card
-				? '请按提示选择模式/目标（与平时打出该基本卡完全一致）。'
-				: '请在地图上点击一个合法位置来打出该基本卡。', [
+			'请稍候，正在转入真实出牌流程。', [
 				{ label: '放弃打出（留弃牌堆）', cls: 'ghost', onClick: () => {
 					ask_state = null
 					render_ask_box(null, null, null)
-					cancel_basic_card()
 					send_action('resolve_italy_chain', { choice: 'discard' })
 				} },
 			])
@@ -1948,7 +1966,7 @@ function update_italy_chain_box() {
 	claim_ask_box('italy_chain')
 	render_ask_box('卡佩里尼 UIT 24：你抽到《' + pc.name + '》',
 		'友方玩家依次检视抽到的牌。选择处置方式：' +
-			(pc.playable ? '可打出（基本卡）/置顶/弃置。' : '该牌非基本卡，仅可置顶/弃置。'),
+			(pc.playable ? '可免费打出（基本/状态/经济战）/置顶/弃置。' : '该牌暂不可打出，仅可置顶/弃置。'),
 		opt)
 	/*
 	 * 【2026-10-27】显示【具体卡面】。
@@ -2456,6 +2474,32 @@ function update_us_replay_armed() {
 	if (!c) return
 	toast('《广阔的资源》：《' + (c.name || '?') +
 		'》已回到手牌，请按正常流程打出（不占本回合成名配额）')
+	on_click_hand_card(c, null)
+}
+
+/*
+ * 【2026-12-19】17729《卡佩里尼》真实重打的接手（与 update_us_replay_armed 同款）。
+ * 服务端把抽到的牌捡回当前处置国手牌 + 授予一次性免费额外打出后，下发
+ * view.italy_chain_armed={card,token}。收到新 token 时直接调 on_click_hand_card，
+ * 与玩家手牌点这张牌完全同路：BASIC 选目标 / STATUS 置桌 / ECON 按目标国结算，
+ * 拦截、时点、名额、国家技能钩子全部与真实出牌同源。
+ * 打完后服务端置 awaitingPlay.played，客户端据 view.italy_chain.canFinish
+ * 显示「结束本步」按钮（finish_italy_chain）推进到下一国。
+ */
+let italy_chain_armed_seen = null
+function update_italy_chain_armed() {
+	const dg = view && view.italy_chain_armed
+	if (!dg || !dg.card || dg.waiting_for) { italy_chain_armed_seen = null; return }
+	if (italy_chain_armed_seen === dg.token) return
+	italy_chain_armed_seen = dg.token
+	let c = null
+	const n = view.my_nation
+	const cards = (n && view.hands && view.hands[n] && view.hands[n].cards) || []
+	c = cards.find(x => String(x.id) === String(dg.card)) || null
+	if (!c) c = inst_card_client(dg.card)
+	if (!c) return
+	toast('《卡佩里尼》：《' + (c.name || '?') +
+		'》已回到手牌，请按正常流程免费打出')
 	on_click_hand_card(c, null)
 }
 
