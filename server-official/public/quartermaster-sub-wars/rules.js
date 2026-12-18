@@ -14360,11 +14360,12 @@ const ECHO_EFFECTS = {
 					}
 				}
 				/*
-				 * 第二/三步合并：选定战斗类型后，【直接高亮可攻击的敌方单位】
-				 * （飞机相邻、该类型地区上的敌方陆/海军），玩家点选即同时确定
-				 * "目标格 + 受击单位"，无需先点地区再点单位（此前只高亮邻格，
-				 * 玩家反馈"看不到敌方单位"）。
-				 * 若候选地区上没有任何敌方单位（全空/只有空军），则退回高亮地区以支持空打。
+				 * 【2026-12-19 修复】多单位自选照抄 17511《美国陆军游骑兵》范式：
+				 * 有敌方单位时【只】下发 need:'piece' 让玩家点选具体单位，不再把空白地块
+				 * 混进同一步（spaceCandidates）。此前"敌方单位 + 空白地块同时高亮"会让
+				 * 玩家只点地格就进入第三步，g.piece 为空 -> do_battle 回退 victim=enemies[0]
+				 * （默认打第一支）。空打能力保留，但仅在没有敌方单位时单独走 need:'space'，
+				 * 两种路径不混在一步。
 				 */
 				const myFaction = faction_of_nation('日本')
 				const cands = ja_battle_targets(game, sp, kind)
@@ -14381,16 +14382,10 @@ const ECHO_EFFECTS = {
 				}
 				if (!g.piece && !g.space) {
 					if (enemyUnits.length) {
-						/*
-						 * 敌方单位与空白地块【同时】作为目标：点敌方单位=打该单位，
-						 * 点空白地块=空打（不移除任何单位，仅消耗以触发后续响应窗口）。
-						 */
-						const res = {
+						return {
 							ok: true, need: 'piece', pick: 1, pickMin: 1, candidates: enemyUnits,
-							desc: '选择要攻击的' + (kind === 'sea' ? '海战' : '陆战') + '目标单位，或点高亮空白地块空打',
+							desc: '选择要攻击的' + (kind === 'sea' ? '海战' : '陆战') + '目标单位',
 						}
-						if (emptyRegions.length) res.spaceCandidates = emptyRegions
-						return res
 					}
 					if (emptyRegions.length) {
 						return {
@@ -14402,8 +14397,24 @@ const ECHO_EFFECTS = {
 				}
 				/* 第三步：发起战斗。
 				 * 发起单位 = 与飞机同格（sp，即海域 ctx.space）的日本海军（须补给）；
-				 * g.piece 为玩家指定的被攻击单位（其所在格即目标格；空打时为 null）。 */
-				const space = g.piece ? Number(game.location[g.piece]) : Number(g.space)
+				 * 目标必须来自玩家明确选择，绝不再默认 enemies[0]：
+				 *   · g.piece = 选中的敌方单位（精确打击，须是 enemyUnits 之一）；
+				 *   · g.space = 空打地区（须是 emptyRegions 之一，格内无敌军）。 */
+				let space, victim
+				if (g.piece != null) {
+					if (!enemyUnits.some(x => String(x) === String(g.piece)))
+						return { ok: false, reason: '所选部队不在候选内，请重新选择目标单位' }
+					victim = String(g.piece)
+					space = Number(game.location[g.piece])
+				} else if (g.space != null) {
+					const spTarget = Number(g.space)
+					if (!emptyRegions.some(x => Number(x) === spTarget))
+						return { ok: false, reason: '该地区有敌方单位，请点选具体目标单位' }
+					victim = null            /* 空打：不移除任何单位 */
+					space = spTarget
+				} else {
+					return { ok: false, reason: '请选择要攻击的目标单位或空打地区' }
+				}
 				const supply = compute_supply(game)
 				const fromCands = pieces_on(game, sp).filter(p =>
 					game.piece_nation[p] === '日本' &&
@@ -14412,9 +14423,9 @@ const ECHO_EFFECTS = {
 				const fromId = fromCands.length ? fromCands[0] : null
 				if (!fromId)
 					return { ok: true, skip: true, desc: '飞机所在海域无相邻补给的日本海军可发起' }
-				const r = do_battle(game, '日本', space, g.piece || null, kind, { from: fromId })
+				const r = do_battle(game, '日本', space, victim, kind, { from: fromId })
 				return r.ok
-					? { ok: true, desc: '对' + data.name_of(space) + '的目标单位发起1次战斗' }
+					? { ok: true, desc: '对' + data.name_of(space) + (victim ? '的目标单位' : '') + '发起1次战斗' }
 					: { ok: true, skip: true, desc: '战斗未发动：' + (r.reason || '') }
 			},
 		},
