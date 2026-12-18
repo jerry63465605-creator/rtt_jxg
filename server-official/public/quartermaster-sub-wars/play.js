@@ -1918,6 +1918,23 @@ function update_italy_chain_box() {
 			}
 			return
 		}
+		/*
+		 * 【2026-12-19 B77 · 弹框争抢】卡佩里尼免费打出的牌（如电动潜艇/潜艇行动）
+		 * 会同时武装 after_econ 的增强卡窗口（15212 鱼雷 / 17705 潜艇基地），
+		 * 与这里的「结束本步」共用 #ask_box 单槽位。渲染顺序 armed_offer(1175) 在前、
+		 * 本函数(1183) 在后，而 update_armed_offer_box 遇别的框占用就让位(2968)，
+		 * 于是本框无条件 claim 会把「打出/不打出」按钮挤掉 —— 玩家看到"可打出却点不了"。
+		 * 让位口径：本方存在 armed_offer（服务端下发、按阵营可见，判定同源）时，
+		 * 本框不占 ask_box、不画「结束本步」；玩家处理完 armed_offer 后窗口消失，
+		 * 下一帧本框自然恢复。与 rtt-client-server-contract 六节优先级一致。
+		 */
+		const armed = view && view.armed_offer
+		if (armed && armed.cards && armed.cards.length) {
+			if (ask_state && ask_state.kind === 'italy_chain') {
+				ask_state = null; render_ask_box(null, null, null)
+			}
+			return
+		}
 		claim_ask_box('italy_chain')
 		render_ask_box('卡佩里尼：' + (ch.pickedNation || '?') + ' 处置《' + pc.name + '》',
 			'已打出，点「结束本步」继续下一位。',
@@ -2972,8 +2989,17 @@ function update_armed_offer_box() {
 	 * 此时高亮候选（部队/地区），点图选择即回传 use_armed_offer 推进下一步。
 	 */
 	if (ao.pending) {
-		if (!armed_resolving_card && ao.cards.length)
-			armed_resolving_card = ao.cards[0].card
+		/*
+		 * 【2026-12-19 B78 · 拦截链后残留卡 id】armed_resolving_card 是模块级全局，
+		 * 记录玩家最后点的卡（3182）。多层拦截（如鱼雷→15352→16700→反制→鱼雷恢复）
+		 * 里它会被覆盖成最后一张反制卡(16700)，窗口切回鱼雷后仍非空，
+		 * 于是点高亮地区回传 use_armed_offer{card:16700} —— 不在窗口内 ->
+		 * 服务端「当前没有可打出的增强卡」，鱼雷永远选不了地区。
+		 * 判据用服务端下发的 ao.cards（判定同源）：全局卡不在当前窗口卡集合里就重置为窗口首卡。
+		 */
+		const _windowCards = (ao.cards || []).map(c => c.card)
+		if (_windowCards.length && _windowCards.indexOf(armed_resolving_card) < 0)
+			armed_resolving_card = _windowCards[0]
 		const card = armed_resolving_card || (ao.cards[0] && ao.cards[0].card)
 		pending_armed = {
 			card: card,

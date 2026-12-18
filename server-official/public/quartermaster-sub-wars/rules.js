@@ -13266,12 +13266,17 @@ function advance_italy_chain(game) {
 	while (ch.step < ch.order.length) {
 		const nat = ch.order[ch.step]
 		const dis = game.discard[nat] || []
-		if (!dis.length) {
+		/* 【2026-12-19 · 卡佩里尼不得抽到自身】
+		 * 候选池排除面 id 17729（实例 id 17729#1 经 inst_card_id 归一）——
+		 * 抽到自身会被"真实重打"再打出一张卡佩里尼，形成自循环。
+		 * 等价于"抽到就重抽"但不会死循环；候选池空则按 empty 跳过该国。 */
+		const pool = dis.filter(x => String(inst_card_id(x)) !== '17729')
+		if (!pool.length) {
 			ch.results.push({ nation: nat, card: null, choice: 'empty' })
 			ch.step++
 			continue
 		}
-		const cid = dis[Math.floor(Math.random() * dis.length)]
+		const cid = pool[Math.floor(Math.random() * pool.length)]
 		ch.pickedNation = nat
 		ch.pickedCard = cid
 		ch.sub = null
@@ -32960,6 +32965,15 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 				const acts = { log: 1 }
 				if (!ch.awaitingPlay.played) acts.play_card = 1
 				if (italy_chain_can_finish(game)) acts.finish_italy_chain = 1
+				/*
+				 * 【2026-12-19 B11】真实打出的免费牌（如德国「建设陆军」）会武装
+				 * after_build_army 状态卡（15247 贵在行动）。本分支是排他 return，
+				 * 不追加 register_status_actions 的话 activate_status 不在白名单，
+				 * 客户端静默不发 —— 玩家看到 ready=true 却点不动（pitfalls #18）。
+				 * 复用公共 helper，与 armed_offer(33018)/autobahn(32806) 同款；
+				 * 内部 status_actions_frozen + status_instant_covers 保证只放行本窗口卡。
+				 */
+				register_status_actions(game, side, acts)
 				return acts
 			}
 			/* 旧 sub 路径（未迁移的残存状态）：保留 resolve_italy_play */
