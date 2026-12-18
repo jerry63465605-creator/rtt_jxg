@@ -35,19 +35,34 @@
 
 ## 三、验证
 
-- `tools/_real_test_17535_replay_response.js` **25/25**：
+- `tools/_real_test_17535_replay_response.js` **35/35**：
   - 响应牌接手 → 暗置进 `table_responses` → 离手 → extra 消耗 → played 闸门 → view done → 结束委托归还 + 摸 1 张；
   - 状态卡走的真实重打不回归；
-  - 负例：未接手无专属 extra/信号/awaitingPlay、重复接手不换 token。
-- 回归：`test_event_cards` 205/0、`test_basic_cards` 288/9（基线）、`check_reuse` OK、`node --check` rules.js/play.js OK。
+  - 负例：未接手无专属 extra/信号/awaitingPlay、重复接手不换 token；
+  - 续修 D1–D12：接手态不再下发 `resolve_us_lend_lease_play`、仍放行 `play_card`；重复接手不换 token/目标；已结算态下发 `finish_lend_lease` 且重复接手不产生第二次 `extra_play`；仍能正常归还摸牌。
+- `tools/_dom_test_17535_armed_modal.js` **8/8**（jsdom）：接手态 `#lend_lease_modal` 保持 `hide`、`.modal-box` 清空、无原手牌卡片、不派发 `resolve_us_lend_lease_play`；结算后“结束委托”按钮与 `pass-through` 仍正常。
+- 回归：`test_event_cards` 205/0、`test_basic_cards` 288/9（基线）、`check_reuse` OK、`node --check` rules.js/play.js OK。全量冒烟仍只有 `_smoke_17535_delegate_return.js` 1 条已登记的过期断言，零新增失败。
 - 部署：改 `rules.js` → 硬重启 8091 + 探活 `HTTP=200`。
 
 ## 四、已知非回归项
 
 - `_smoke_delegate.js` 的 17535/16703 段预存失败：`setup(20260922)` 盘面美国桌面有 17555《大萧条的余波》，打出事件/状态卡前须先弃 1 张，脚本未处理导致 17535 没真正打出（mode undefined）；16703 段与本次无关同样失败；卡佩里尼 17729 段通过。本次用 `setup(20261219)` 的专门测试覆盖，不修改该共享脚本。
+- `_dom_test_B77_italy_chain_armed.js` 依赖 game 17 特定存档（含 `armed_offers` 中 G7e 鱼雷/波尔多潜艇基地 + 17535 委托）。本轮为复现“结束委托”按钮点击，已把 game 17 推进到委托归还后的美国回合，该存档前提不再存在，测试因此失败；与本次代码改动无关，快照复核亦无等同局面。
 
 ## 五、后续修改指引
 
 - 若要把卡佩里尼也扩到响应牌：本卡是"任意手牌"故无白名单；卡佩里尼卡面限定三型，`ITALY_CHAIN_PLAYABLE` 需另按卡面裁定，勿直接照搬。
 - 接手态标志 `lend_lease_armed_active` 是客户端内存态（非落盘）；刷新后靠 view 重新下发的 token 重建，属可接受行为（牌确在手牌里）。
-- 状态：`rules.js`/`play.js` 已改并重启验证，**未提交**。
+- 状态：首次真实重打已提交；本次续修（防重复弹窗/二次授权）见第六节。
+
+## 六、续修：接手态 modal 重弹与重复授权（2026-12-19）
+
+玩家在 game 17 自测发现：选牌 modal 在接手后反复出现，日志连刷 6 条“这张牌已在真实出牌流程中，请先完成打出”。
+
+| 位置 | 改法 | 为什么 |
+|---|---|---|
+| `play.js:2651` | `step==='play'` 且 `dg.lend_lease_armed` 存在时隐藏并清空 modal，直接 return | 接手后真实出牌由 `update_lend_lease_armed()` 自动接手；modal 重弹会让玩家再次点牌、重复发接手动作 |
+| `rules.js:7774` | `if (dg.awaitingPlay)` 一律拒绝，不再只拒 `!played` | 旧守卫在牌打出后放行，重复点击会二次授予 `extra_play` |
+| `rules.js:33029` | `resolve_us_lend_lease_play` 仅在 `!dg.awaitingPlay` 时在册；`play_card` 仍在接手未结算时放行 | 白名单同源收口；stale click 发不出选牌动作，但真实出牌不会被拦 |
+
+`finish_us_lend_lease` / `lend_lease_can_finish` / `set_delegate` 原语均未改。

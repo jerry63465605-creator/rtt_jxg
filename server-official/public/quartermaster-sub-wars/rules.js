@@ -7769,8 +7769,11 @@ function resolve_us_lend_lease_play(game, arg) {
 	 * 拦截、时点、名额、国家技能钩子全部与真实出牌一致。
 	 * 牌本就在被委托国手牌里（不像卡佩里尼从弃牌堆抽需回手），故无取牌/回手动作。
 	 */
-	if (dg.awaitingPlay && !dg.awaitingPlay.played) {
-		game.log.push('【' + nat + '】租借法案：这张牌已在真实出牌流程中，请先完成打出')
+	/* 【2026-12-19-B】只要本次委托已接手过（无论是否已结算），就不能再选第二张：
+	   旧守卫只在 !played 时拒绝，牌打出后重复点击会再授权一次额外打出。 */
+	if (dg.awaitingPlay) {
+		game.log.push('【' + nat + '】租借法案：本次委托已接手' +
+			(dg.awaitingPlay.played ? '并结算，不能重复选牌' : '，请先完成真实出牌'))
 		return game
 	}
 	grant_extra_play(game, nat, 'lend_lease', '租借法案',
@@ -33021,12 +33024,14 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 		if (!llNat && faction_of_nation('美国') === side) {
 			acts.resolve_us_lend_lease_select = 1
 		} else if (llNat && !dg.done && faction_of_nation(llNat) === side) {
-			acts.resolve_us_lend_lease_play = 1
+			/* 【2026-12-19-B】选牌动作只在未接手时在册；awaitingPlay 一建立就收口，
+			   防止 stale click 再选一张（服务端 resolve 也有同口径守卫）。 */
+			if (!dg.awaitingPlay) acts.resolve_us_lend_lease_play = 1
 			/* 【2026-12-19 真实重打】接手后牌回手 + 免费额外打出权已授予，
 			   被委托国必须能发 play_card 才能真实出牌（仿 italy_chain awaitingPlay 分支）。
 			   未接手（无 extra_play.source==='lend_lease'）时不放行，避免抢在选牌前乱出牌。 */
 			if (game.extra_play && game.extra_play.source === 'lend_lease' &&
-				game.extra_play.nation === llNat && !dg.awaitingPlay.played) {
+				game.extra_play.nation === llNat && dg.awaitingPlay && !dg.awaitingPlay.played) {
 				acts.play_card = 1
 			}
 		}

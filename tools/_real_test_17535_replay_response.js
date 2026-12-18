@@ -15,9 +15,10 @@ function ok(label, cond, extra) {
 }
 function baseGame() {
 	const g = rules.setup(20261219, 'Standard', {})
+	g.opening = null // 与真实对局一致：否则 build_actions 仍走前奏开局分支
 	if (!g.hands) g.hands = {}
 	if (!g.discard) g.discard = {}
-	g.active = 'allies'
+	g.active = 'Allies'
 	I.set_skip_turn_guard(true)
 	return g
 }
@@ -118,6 +119,43 @@ console.log('\n=== 状态卡也走真实重打（非响应牌不回归）===')
 	rules.action(g, 'Allies', 'play_card', { card: '15338#1' })
 	ok('[S2] STATUS 真实打出后离手', (g.hands['英国'] || []).indexOf('15338#1') < 0)
 	ok('[S3] awaitingPlay.played=true', !!(g.delegate && g.delegate.awaitingPlay && g.delegate.awaitingPlay.played))
+}
+
+console.log('\n=== 防重复接手 / 防二次授权（B 续）===')
+{
+	const g = baseGame()
+	g.current_nation = '美国'
+	g.turn_phase = 'play'
+	g.hands['美国'] = ['17535#1']
+	g.hands['英国'] = ['15328#1', '15333#1'] // 响应牌 + 另一张可误选的响应牌
+	rules.action(g, '美国', 'play_card', { card: '17535#1' })
+	rules.action(g, 'Allies', 'resolve_us_lend_lease_select', { nation: '英国' })
+	rules.action(g, 'Allies', 'resolve_us_lend_lease_play', { card: '15328#1', nation: '英国' })
+	const tok = g.lend_lease_armed && g.lend_lease_armed.token
+	const vArmed = rules.view(g, 'Allies')
+	ok('[D1] 接手态不再下发 resolve_us_lend_lease_play', vArmed.actions.resolve_us_lend_lease_play !== 1,
+		vArmed.actions)
+	ok('[D2] 接手态仍放行 play_card', vArmed.actions.play_card === 1, vArmed.actions)
+	rules.action(g, 'Allies', 'resolve_us_lend_lease_play', { card: '15333#1', nation: '英国' })
+	ok('[D3] 接手态重复选牌不换 token', (g.lend_lease_armed && g.lend_lease_armed.token) === tok)
+	ok('[D4] 接手态重复选牌不换目标牌', g.delegate.awaitingPlay.card === '15328#1',
+		JSON.stringify(g.delegate.awaitingPlay))
+	ok('[D5] 另一张牌仍在手牌', (g.hands['英国'] || []).indexOf('15333#1') >= 0)
+	rules.action(g, 'Allies', 'play_card', { card: '15328#1' })
+	ok('[D6] 真实打出后 extra_play / 接手信号均清空', !g.extra_play && !g.lend_lease_armed)
+	const vDone = rules.view(g, 'Allies')
+	ok('[D7] 已结算态不再下发 resolve_us_lend_lease_play', vDone.actions.resolve_us_lend_lease_play !== 1,
+		vDone.actions)
+	ok('[D8] 已结算态下发 finish_lend_lease', vDone.actions.finish_lend_lease === 1, vDone.actions)
+	rules.action(g, 'Allies', 'resolve_us_lend_lease_play', { card: '15333#1', nation: '英国' })
+	ok('[D9] 已结算后重复选牌不产生第二次额外打出', !g.extra_play && !g.lend_lease_armed)
+	ok('[D10] 已结算后目标牌仍未动', g.delegate.awaitingPlay.card === '15328#1' &&
+		(g.hands['英国'] || []).indexOf('15333#1') >= 0)
+	const n0 = (g.hands['英国'] || []).length
+	rules.action(g, 'Allies', 'finish_lend_lease', {})
+	ok('[D11] 仍能正常结束委托归还美国', g.current_nation === '美国' && !g.delegate)
+	ok('[D12] 归还时被委托国摸 1 张', (g.hands['英国'] || []).length === n0 + 1,
+		'before=' + n0 + ' after=' + (g.hands['英国'] || []).length)
 }
 
 console.log('\n结果：' + (fail === 0 ? 'ALL PASS' : (fail + ' FAIL')))

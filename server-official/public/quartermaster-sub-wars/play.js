@@ -2643,6 +2643,18 @@ function update_us_lend_lease() {
 		if (b) b.innerHTML = ''
 		return
 	}
+	/*
+	 * 【2026-12-19-B】接手态：牌已获免费额外打出、正等真实 play_card，不能再把选牌
+	 * modal 重新弹出（否则重复点牌会重复发 resolve_us_lend_lease_play，日志刷屏且
+	 * 可能二次授权）。真实出牌由 update_lend_lease_armed() 自动接手，这里只隐藏。
+	 */
+	if (dg.step === 'play' && dg.lend_lease_armed) {
+		modal.classList.add('hide')
+		modal.classList.remove('pass-through')
+		const armedBox = modal.querySelector('.modal-box')
+		if (armedBox) armedBox.innerHTML = ''
+		return
+	}
 	modal.classList.remove('hide')
 	/*
 	 * 【本体 #6 / B54】step='done'（被委托国已打完手牌、等玩家结束委托）：
