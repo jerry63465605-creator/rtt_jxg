@@ -2051,6 +2051,7 @@ function update_delegate_box() {
 	update_italy_chain_box()
 	update_italy_german_draw_box()
 	update_us_lend_lease()
+	update_lend_lease_armed()
 }
 
 /* 【2026-10-10】17553 抗日义勇军：让权日本弃牌提示框。
@@ -2520,6 +2521,37 @@ function update_italy_chain_armed() {
 	on_click_hand_card(c, null)
 }
 
+/*
+ * 【2026-12-19】17535 租借法案真实重打：接手信号（仿 update_italy_chain_armed）。
+ * 玩家在委托 modal 点牌 -> 服务端 resolve_us_lend_lease_play 授予免费额外打出 +
+ * 下发 view.us_lend_lease.lend_lease_armed={card,token}。收到新 token 时置
+ * lend_lease_armed_active=true（放行 on_click_hand_card 的 single 拦截），
+ * 再走 on_click_hand_card 真实出牌；出牌完成（服务端清信号）后复位。
+ */
+let lend_lease_armed_seen = null
+let lend_lease_armed_active = false
+function update_lend_lease_armed() {
+	const ll = view && view.us_lend_lease
+	const dg = ll && ll.lend_lease_armed
+	if (!dg || !dg.card || dg.waiting_for) {
+		/* 信号消失 = 这张免费牌已真实打出并结算；复位接手态 */
+		lend_lease_armed_seen = null
+		lend_lease_armed_active = false
+		return
+	}
+	if (lend_lease_armed_seen === dg.token) return
+	lend_lease_armed_seen = dg.token
+	let c = null
+	const n = view.my_nation
+	const cards = (n && view.hands && view.hands[n] && view.hands[n].cards) || []
+	c = cards.find(x => String(x.id) === String(dg.card)) || null
+	if (!c) c = inst_card_client(dg.card)
+	if (!c) return
+	lend_lease_armed_active = true
+	toast('《租借法案》：请按正常流程打出《' + (c.name || '?') + '》（不占名额）')
+	on_click_hand_card(c, null)
+}
+
 /* 【2026-10-11】17531 现购自运政策：美国为友方英/苏/中/法征召部队（先选国、再点地图选地区、再选兵种） */
 function update_us_merchant() {
 	const dg = view && view.us_merchant
@@ -2594,7 +2626,11 @@ function update_us_lend_lease() {
 	/* 【2026-10-14】lend_lease_active 由 view 统一驱动：委托处于"打牌"阶段时记为被委托国，
 	   使下方事件/状态卡的"选目标/选代价"后续提交经 lend_play_action 路由到
 	   resolve_us_lend_lease_play（带 nation=被委托国）。其余情况清空。 */
-	lend_lease_active = (dg && !dg.done && dg.step === 'play' && dg.nation) ? dg.nation : null
+	/* 【2026-12-19 真实重打】接手后（已授予免费额外打出、下发 lend_lease_armed）要把
+	   lend_lease_active 置 null，让 lend_play_action / submit_basic_card 走原生 play_card，
+	   否则会把真实出牌又改回 resolve_us_lend_lease_play（递归/白名单死锁）。 */
+	lend_lease_active = (dg && !dg.done && dg.step === 'play' && dg.nation && !dg.lend_lease_armed)
+		? dg.nation : null
 	/* 无挂起 / 已结束 / 仅等待方（无 step）一律隐藏。
 	 * 注意：只能清 .modal-box 的内容，绝不能 modal.innerHTML='' —— 那会把
 	 * .modal-box 容器本身删掉，下次有 step 时 querySelector('.modal-box')
@@ -2705,31 +2741,18 @@ function update_us_lend_lease() {
 		empty.textContent = dg.nation + ' 手牌为空，无牌可打。'
 		grid.appendChild(empty)
 	} else {
+		/*
+		 * 【2026-12-19 真实重打】所有卡型统一：点牌 = "接手"这张手牌 ->
+		 * 发 resolve_us_lend_lease_play {card}。服务端授予一次性免费额外打出 + 下发
+		 * lend_lease_armed 接手信号；客户端 update_lend_lease_armed 收到新 token 后
+		 * 走 on_click_hand_card 真实出牌，选目标/暗置/时点全部与原生打牌同源。
+		 * 不再在这里区分卡型 / 预设 lend_lease_active / 自己 start_basic_card（旧重放路径）。
+		 */
 		for (const c of cards) {
-			let el
-			if (c.type === 'BASIC') {
-				/* 基本卡（建设/发起战斗）：进入既有"选目标"流程，
-				   最终提交经 submit_basic_card 路由到 resolve_us_lend_lease_play */
-				el = card_elt(c, () => {
-					modal.classList.add('hide')
-					lend_lease_active = dg.nation
-					start_basic_card(c)
-				})
-			} else if (c.type === 'EVENT' || c.type === 'ECHO') {
-				/* 事件/回声卡：走"查目标→高亮→点选"流程；最终提交经 lend_play_action
-				   路由到 resolve_us_lend_lease_play（带 nation=被委托国） */
-				el = card_elt(c, () => {
-					modal.classList.add('hide')
-					lend_lease_active = dg.nation
-					query_event_targets(c.id)
-				})
-			} else {
-				/* 增强/其它（无目标选择）：直接打出（带 card 即可） */
-				el = card_elt(c, () => {
-					modal.classList.add('hide')
-					send_action('resolve_us_lend_lease_play', { card: c.id })
-				})
-			}
+			const el = card_elt(c, () => {
+				modal.classList.add('hide')
+				send_action('resolve_us_lend_lease_play', { card: c.id })
+			})
 			grid.appendChild(el)
 		}
 	}
@@ -4179,7 +4202,9 @@ function on_click_hand_card(c, d) {
 		view.uk_build_delegate || view.su_build_delegate ||
 		view.us_china_build ||
 		view.us_theater_delegate || view.us_replay ||
-		view.us_merchant || (view.delegate && view.delegate.mode === 'single') || view.us_political) {
+		view.us_merchant || ((view.delegate && view.delegate.mode === 'single') && !lend_lease_armed_active) || view.us_political) {
+		/* 【2026-12-19 真实重打】lend_lease_armed_active=接手态：牌已回手、正在走真实出牌，
+		   此时 single 委托不能拦手牌，否则 on_click_hand_card 到不了真实 play_card。 */
 		toast("请先完成当前的让权建设事项（点击地图上高亮的地区，由英国/苏联建设；或美国帮中国征召/战区移动）")
 		return
 	}
@@ -7057,7 +7082,9 @@ function submit_basic_card(arg) {
 		send_action('resolve_italy_play', arg)
 		return
 	}
-	if (lend_lease_active) {
+	/* 【2026-12-19 真实重打】接手态（牌已回手、免费额外打出已授予）必须走原生 play_card，
+	   不能再改回 resolve_us_lend_lease_play（否则递归且牌无法真实打出）。 */
+	if (lend_lease_active && !lend_lease_armed_active) {
 		arg.nation = lend_lease_active
 		send_action('resolve_us_lend_lease_play', arg)
 	} else {
@@ -7069,7 +7096,9 @@ function submit_basic_card(arg) {
  * 一律改走 resolve_us_lend_lease_play（带 nation=被委托国），让服务端按被委托国结算。
  * 非委托场景 lend_lease_active 为空，退回正常的 play_card。 */
 function lend_play_action(arg) {
-	if (lend_lease_active) {
+	/* 【2026-12-19 真实重打】接手态（免费额外打出已授予、走真实 play_card）不能再
+	   改回 resolve_us_lend_lease_play（否则递归且牌无法真实打出）。 */
+	if (lend_lease_active && !lend_lease_armed_active) {
 		send_action('resolve_us_lend_lease_play', Object.assign({}, arg, { nation: lend_lease_active }))
 	} else {
 		send_action('play_card', arg)

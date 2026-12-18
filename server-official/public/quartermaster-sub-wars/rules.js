@@ -7751,10 +7751,8 @@ function resolve_us_lend_lease_select(game, arg) {
 
 function resolve_us_lend_lease_play(game, arg) {
 	const dg = game.delegate
-	if (!dg || dg.done) return game
-	/* 【2026-11-10 · A1】被委托国：优先请求里带的国家，回退到挂起记录的
-	   nat / nation / delegate 三种形态（lend_lease_nat 同源）。
-	   旧代码裸读 dg.nation：挂起重建后为 null -> 重提被静默吞掉 = 委托残留。 */
+	if (!dg || dg.done || dg.mode !== 'single') return game
+	/* 被委托国：优先请求里带的国家，回退到挂起记录的 nat/nation/delegate 三种形态（lend_lease_nat 同源）。 */
 	const nat = (arg && arg.nation) || lend_lease_nat(dg)
 	if (!nat) return game
 	const card = arg && arg.card
@@ -7762,257 +7760,30 @@ function resolve_us_lend_lease_play(game, arg) {
 		game.log.push('【' + nat + '】手牌中没有该牌')
 		return game
 	}
-	const c = inst_card(card)
 	/*
-	 * 【2026-10-23 D5】取牌走原语。手牌顺序无规则/显示意义（玩家确认），
-	 * 所以下面所有失败回滚都调 put_back_to_hand（追加到末尾），
-	 * 不再用"旧索引 hi 插回"——中途又取过牌时那会错位。
+	 * 【2026-12-19】租借法案改【真实重打】范式（仿 17729 卡佩里尼 / 17528 广阔的资源）：
+	 * 不再按卡型手工重放 play_card 的五个分支（旧实现漏 RESPONSE，导致响应牌打不出；
+	 * 且每个分支重复"必须保留 mode:'single'"的注释——重放范式的维护债务）。
+	 * 这里只做"接手"：授予一次性额外打出（只限这一张实例），下发 lend_lease_armed 接手信号，
+	 * 客户端 on_click_hand_card 走引擎原生 play_card —— 响应/事件/状态/基本/经济战全程同源，
+	 * 拦截、时点、名额、国家技能钩子全部与真实出牌一致。
+	 * 牌本就在被委托国手牌里（不像卡佩里尼从弃牌堆抽需回手），故无取牌/回手动作。
 	 */
-	const taken = take_from_hand(game, nat, card)
-	if (!taken) {
-		game.log.push('【' + nat + '】手牌中没有该牌')
+	if (dg.awaitingPlay && !dg.awaitingPlay.played) {
+		game.log.push('【' + nat + '】租借法案：这张牌已在真实出牌流程中，请先完成打出')
 		return game
 	}
-	/* 与 play_card 同口径结算该牌效果（注意：resolve_event_card / run_effect_tactics
-	   返回的是 {ok,...} 结果对象而非 game，绝不能把 game 重赋值成它，否则会丢失
-	   hands/decks 等，导致后续 draw_cards 崩溃——这正是"英国打牌卡住"的根因）。
-	   失败一律把卡放回手牌并 return，与 play_card 一致（不吞牌、不崩溃）。 */
-	if (EVENT_EFFECTS[String(c.id)]) {
-		/* 多步事件（待选目标 / 战斗预算）：照 play_card 的 EVENT 分支口径。
-		   · 需要补目标：保留委托、卡放回手牌，等客户端补全参数后重提；
-		   · 结算完成：弃牌 + 触发响应/国家技能后走统一收尾，避免"点了没反应 / 卡被吞"。 */
-		const r0 = resolve_event_card(game, nat, card, arg || {})
-		if (!r0 || r0.ok === false) {
-			put_back_to_hand(game, nat, card)
-			game.log.push('【' + nat + '】《' + c.name + '》结算失败：' + ((r0 && r0.reason) || '条件不满足'))
-			return game
-		}
-		if (r0.cardResolved) {
-			/* 事件落地为战斗（步骤含发起战斗）：卡已离手，留 resume_after_battle
-			   由 battle_reconcile_active 完成委托。 */
-			discard_card(game, nat, card)
-			game.delegate = {
-				/*
-				 * 【2026-10-28 #15 修复】必须保留 mode:'single'。
-				 *
-				 * 重建委托对象时漏了 mode，导致两处按 mode 分派的判定全部失效：
-				 *   ① battle_reconcile_active（本文件末尾）：`mode==='single' && resume_after_battle`
-				 *      才调 finish_us_lend_lease -> 漏 mode 就【永不归还】，战斗/飞机免死等
-				 *      交互结束后操作权停在被委托国（英/苏），而不是美国；
-				 *   ② build_actions：`game.delegate.mode === 'single'` 才登记
-				 *      resolve_us_lend_lease_select/play -> 漏 mode 时后续动作点不动。
-				 */
-				mode: 'single',
-				nation: nat, done: false, played: false,
-				return_nation: dg.return_nation, return_active: dg.return_active,
-				card_id: dg.card_id, step: null, resume_after_battle: true, nat: nat
-			}
-			game.log.push('【' + nat + '】《' + c.name + '》结算完成（进入战斗），委托待战斗结束后完成')
-			refresh(game)
-			return game
-		}
-		if (r0.pending && !r0.armedPause) {
-			/* 待玩家补选目标 / 多步：保留委托，卡放回手牌，等客户端重提 */
-			put_back_to_hand(game, nat, card)
-			game.delegate = {
-				/*
-				 * 【2026-10-28 #15 修复】必须保留 mode:'single'。
-				 *
-				 * 重建委托对象时漏了 mode，导致两处按 mode 分派的判定全部失效：
-				 *   ① battle_reconcile_active（本文件末尾）：`mode==='single' && resume_after_battle`
-				 *      才调 finish_us_lend_lease -> 漏 mode 就【永不归还】，战斗/飞机免死等
-				 *      交互结束后操作权停在被委托国（英/苏），而不是美国；
-				 *   ② build_actions：`game.delegate.mode === 'single'` 才登记
-				 *      resolve_us_lend_lease_select/play -> 漏 mode 时后续动作点不动。
-				 */
-				mode: 'single',
-				nation: nat, done: false, played: false,
-				return_nation: dg.return_nation, return_active: dg.return_active,
-				card_id: dg.card_id, step: null, resume_after_battle: false, nat: nat
-			}
-			game.log.push('【' + nat + '】《' + c.name + '》：' + (r0.desc || '请选择目标'))
-			refresh(game)
-			return game
-		}
-		if (r0.armedPause) {
-			put_back_to_hand(game, nat, card)
-			game.delegate = {
-				/*
-				 * 【2026-10-28 #15 修复】必须保留 mode:'single'。
-				 *
-				 * 重建委托对象时漏了 mode，导致两处按 mode 分派的判定全部失效：
-				 *   ① battle_reconcile_active（本文件末尾）：`mode==='single' && resume_after_battle`
-				 *      才调 finish_us_lend_lease -> 漏 mode 就【永不归还】，战斗/飞机免死等
-				 *      交互结束后操作权停在被委托国（英/苏），而不是美国；
-				 *   ② build_actions：`game.delegate.mode === 'single'` 才登记
-				 *      resolve_us_lend_lease_select/play -> 漏 mode 时后续动作点不动。
-				 */
-				mode: 'single',
-				nation: nat, done: false, played: false,
-				return_nation: dg.return_nation, return_active: dg.return_active,
-				card_id: dg.card_id, step: null, resume_after_battle: false, nat: nat
-			}
-			game.log.push('【' + nat + '】《' + c.name + '》—— ' + (r0.desc || ''))
-			refresh(game)
-			return game
-		}
-		/* 即时结算完成 */
-		discard_card(game, nat, card)
-		game.log.push('【' + nat + '】《' + c.name + '》—— ' + (r0.desc || ''))
-		request_responses(game, 'play_card', { nation: nat, card: card, card_obj: c }, false)
-		after_card_resolved(game, nat, card)
-		/*
-		 * 【2026-10-23】"卡已结算"不等于"委托可以收尾"。
-		 *
-		 * 17827《西伯利亚大铁路》的 run 建立 pending_autobahn（remaining=5）后
-		 * 返回 {ok:true, desc}，没带 pending 标记 —— 于是原代码直接走到
-		 * finish_us_lend_lease 归还操作权，而苏联还要点 5 次建设位。
-		 * 现场（game 24）由此死锁：current_nation 变回美国，
-		 * 挂起 actor 仍是苏联，点建设位只得到"只有【苏联】能选择建设位置"。
-		 *
-		 * 保留委托，由 autobahn_resolve 全部建完时（见该函数 else 分支）补收尾。
-		 */
-		if (game.pending_autobahn) {
-			game.delegate = {
-				/*
-				 * 【2026-10-28 #15 修复】必须保留 mode:'single'。
-				 *
-				 * 重建委托对象时漏了 mode，导致两处按 mode 分派的判定全部失效：
-				 *   ① battle_reconcile_active（本文件末尾）：`mode==='single' && resume_after_battle`
-				 *      才调 finish_us_lend_lease -> 漏 mode 就【永不归还】，战斗/飞机免死等
-				 *      交互结束后操作权停在被委托国（英/苏），而不是美国；
-				 *   ② build_actions：`game.delegate.mode === 'single'` 才登记
-				 *      resolve_us_lend_lease_select/play -> 漏 mode 时后续动作点不动。
-				 */
-				mode: 'single',
-				nation: nat, done: false, played: false,
-				return_nation: dg.return_nation, return_active: dg.return_active,
-				card_id: dg.card_id, step: null, resume_after_battle: false, nat: nat,
-			}
-			game.log.push('【' + nat + '】《' + c.name + '》还需逐次选建设位置，委托待挂起完成后收尾')
-			refresh(game)
-			return game
-		}
-	} else if (c.type === 'STATUS') {
-		/* 状态卡：照 play_card「其余卡牌」分支，置本桌面 + 触发持续效果 + 响应 + 国家技能。
-		   play_status_card_impl 内部会自己从手牌移出并置桌，故先把本函数开头已移除的牌放回手牌。 */
-		put_back_to_hand(game, nat, card)
-		const r2 = play_status_card_impl(game, nat, card)
-		if (!r2 || !r2.ok) {
-			game.log.push('【' + nat + '】《' + c.name + '》打出失败：' + ((r2 && r2.reason) || '条件不满足'))
-			return game
-		}
-		/* play_status_card_impl 已弃牌入桌 + 结算 + request_responses + after_card_resolved；
-		   落到下方统一收尾（摸 1 张、归还美国）。 */
-	} else if (c.type === 'EFFECT') {
-		const r1 = run_effect_tactics(game, { nation: nat, actor: nat, card_id: card, arg: arg || {} })
-		if (r1 && r1.ok === false) {
-			put_back_to_hand(game, nat, card)
-			game.log.push('【' + nat + '】《' + c.name + '》结算失败：' + (r1.reason || '条件不满足'))
-			return game
-		}
-	} else if (c.type === 'BASIC') {
-		/* 基本卡（建设陆军/海军、空军力量、发起陆战/海战）：
-		   照 play_card 的 BASIC 分支结算，复用 has_legal_target / resolve_basic_card 原子 */
-		const pre = has_legal_target(game, nat, c, arg || {})
-		if (!pre.ok) {
-			/* 【2026-11-05 · B7】建设海军失败也要给 after_build_navy 时点 */
-			maybe_emit_navy_build_failed(game, nat, c, pre, arg)
-			put_back_to_hand(game, nat, card)
-			game.log.push('【' + nat + '】《' + c.name + '》无法执行：' + pre.reason)
-			return game
-		}
-		const r = resolve_basic_card(game, nat, card, arg || {})
-		if (!r.ok) {
-			maybe_emit_navy_build_failed(game, nat, c, r, arg)
-			put_back_to_hand(game, nat, card)
-			game.log.push('【' + nat + '】《' + c.name + '》无法执行：' + r.reason)
-			return game
-		}
-		/* 17844 女性义务兵役：建设陆军置回手牌循环（与 play_card 同口径） */
-		if (c.name === '建设陆军' && table_has(game, nat, 17844)) {
-			game.hands[nat].push(card)
-		} else {
-			discard_card(game, nat, card)
-		}
-		/*
-		 * 【B57】删掉 mark_play_done / card_actions_this_nation++：
-		 * 这是【委托方（美国）回合】内的代打，被委托国（英/苏）根本没轮到自己，
-		 * 不该被标记成"本回合已出牌"、也不该占用它的出牌计数。
-		 * 旧代码只有 BASIC 分支做了这两件事（STATUS/EFFECT 都没做），口径本身就不一致。
-		 */
-		request_responses(game, 'play_card', { nation: nat, card: card, card_obj: c }, false)
-		game.log.push('【' + nat + '】打出《' + c.name + '》—— ' + r.desc)
-		if (r.pending) {
-			/* 战斗进行中：do_battle 内部已 set_pending_battle（切控制权给等待方并保存
-			   battle_return_active）。此处再调一次与 play_card 同口径（幂等），
-			   且【不能清空 us_lend_lease】，否则战斗收尾钩子找不到委托信息；
-			   改留 resume_after_battle 标记，由 battle_reconcile_active 完成委托。 */
-			set_pending_battle(game, game.pending_battle)
-			game.delegate = {
-				/*
-				 * 【2026-10-28 #15 修复】必须保留 mode:'single'。
-				 *
-				 * 重建委托对象时漏了 mode，导致两处按 mode 分派的判定全部失效：
-				 *   ① battle_reconcile_active（本文件末尾）：`mode==='single' && resume_after_battle`
-				 *      才调 finish_us_lend_lease -> 漏 mode 就【永不归还】，战斗/飞机免死等
-				 *      交互结束后操作权停在被委托国（英/苏），而不是美国；
-				 *   ② build_actions：`game.delegate.mode === 'single'` 才登记
-				 *      resolve_us_lend_lease_select/play -> 漏 mode 时后续动作点不动。
-				 */
-				mode: 'single',
-				nation: nat, done: false, played: false,
-				return_nation: dg.return_nation, return_active: dg.return_active,
-				card_id: dg.card_id, step: null, resume_after_battle: true, nat: nat
-			}
-			game.log.push('【' + nat + '】《' + c.name + '》战斗进行中，委托待战斗结束后完成')
-			refresh(game)
-			return game
-		}
-		/* 非战斗（建设/空军）落到下方统一收尾 */
-	} else if (c.type === 'ECON') {
-		/*
-		 * 【B57】委托代打经济战卡：复用 play_card 的【同一份】ECON 结算（run_econ_card）。
-		 *
-		 * 旧实现没有这一支，ECON 落到最后 else 被"打出即弃置"静默吞掉 ——
-		 * 玩家报障：美国《租借法案》让英国打出潜艇（马耳他潜艇群），牌没了、效果没有。
-		 *
-		 * quota:false —— 这是【委托方回合】的代打，被委托国并未轮到自己，
-		 *   不能把它标记成"本回合已出牌"，也不计入 card_actions。
-		 *
-		 * 卡先放回手牌：run_econ_card 与 play_card 同口径，自己负责取牌/弃牌。
-		 * 调用后若卡仍在手牌 -> 它没被消费（无目标 / 配置缺失 / 无法执行），按失败回滚。
-		 */
-		put_back_to_hand(game, nat, card)
-		run_econ_card(game, nat, c, card, card, arg || {}, {
-			quota: false, timing: false, extra: false, playRole: game.active,
-		})
-		if ((game.hands[nat] || []).indexOf(card) >= 0) {
-			game.log.push('【' + nat + '】《' + c.name + '》无法执行：经济战条件不满足（已退回手牌）')
-			return game
-		}
-		/* 结算成功或已挂起（链式应答）：落到下方统一收尾 */
-	} else {
-		/* 【B57】不再静默吞牌：未知卡型退回手牌并明确告知，玩家可以换一张或结束委托 */
-		put_back_to_hand(game, nat, card)
-		game.log.push('【' + nat + '】《' + c.name + '》（' + (c.type || '未知') +
-			'）《租借法案》暂不支持该卡型，已退回手牌')
-		return game
+	grant_extra_play(game, nat, 'lend_lease', '租借法案',
+		{ phase: game.turn_phase || 'play', filter: 'card', cards: [card] })
+	dg.awaitingPlay = { nation: nat, card: card, played: false }
+	game.lend_lease_armed = {
+		card: card,
+		token: (game._lend_lease_armed_token = (game._lend_lease_armed_token || 0) + 1),
 	}
-	/*
-	 * —— 委托统一收尾（非战斗即时结算完成 / 其它类型）——
-	 * 【2026-11-10 · 统一手动归还】这里【不再】立刻 finish_us_lend_lease：
-	 * 旧行为牌一结算就把 current_nation 归还美国，而 view.my_nation 跟随它，
-	 * 于是苏联桌面状态卡（17846 坦克运输）的弃牌框取 view.hands[view.my_nation]
-	 * 会列成【美国手牌】，玩家选美国牌 -> "要弃置的手牌不在手里"，发动被废。
-	 * 现在只置 played=true、操作权留在被委托国，玩家可先发动本国状态卡，
-	 * 再点「结束委托」才归还；挂起未清空由 lend_lease_can_finish 拦住。
-	 */
-	game.delegate.played = true
+	game.log.push('【' + nat + '】《租借法案》获得免费打出 1 张手牌的权利（不占出牌名额）')
 	refresh(game)
 	return game
 }
-
 /*
  * 【2026-11-10】统一手动归还的【同源闸门】。
  * 三处共用：build_actions（动作白名单）/ exports.action（服务端兜底）/ view（can_finish 下发）。
@@ -8029,7 +7800,11 @@ function lend_lease_nat(dg) {
 
 function lend_lease_can_finish(game) {
 	const dg = game.delegate
-	if (!dg || dg.mode !== 'single' || dg.done || !dg.played) return false
+	if (!dg || dg.mode !== 'single' || dg.done) return false
+	/* 【2026-12-19 真实重打】"已结算完"判据：新流程牌经真实 play_card 打出后由 extra_play
+	   钩子置 awaitingPlay.played；兼容旧流程残留的 dg.played（同一语义，防测试/旧盘面漂移）。 */
+	const settled = (dg.awaitingPlay && dg.awaitingPlay.played) || dg.played
+	if (!settled) return false
 	if (!lend_lease_nat(dg)) return false
 	if ((game.response_stack || []).length || (game.response_queue || []).length ||
 		game.pending_battle || game.pending_econ || game.pending_status_play ||
@@ -30681,8 +30456,10 @@ exports.view = function (state, current) {
 				/* 【2026-11-10】统一手动归还：牌已结算完 -> 给被委托国「结束委托」窗口。
 				   必须放在 !llNat 之前：挂起钩子重建过 delegate。
 				   挂起期间只回 waiting_for（客户端隐藏本框），不干扰其它挂起框；
-				   能否收尾由服务端 can_finish 下发，客户端不二次判断。 */
-				if (dg.played) {
+				   能否收尾由服务端 can_finish 下发，客户端不二次判断。
+				   【2026-12-19 真实重打】"已结算"兼容 awaitingPlay.played（新）与 dg.played（旧）。 */
+				const llSettled = (dg.awaitingPlay && dg.awaitingPlay.played) || dg.played
+				if (llSettled) {
 					const nat = llNat
 					if (!lend_lease_can_finish(game) || faction_of_nation(nat) !== side)
 						return { waiting_for: nat }
@@ -30699,16 +30476,29 @@ exports.view = function (state, current) {
 				}
 				const isNation = faction_of_nation(llNat) === side
 				if (!isNation) return { waiting_for: llNat }
-				return {
-				step: 'play',
-				nation: llNat,
-				hand: (game.hands[llNat] || []).map(id => {
-					const c = inst_card(id) || {}
-					return { id: id, name: c.name || ('卡' + id), type: c.type, img: c.img }
-				}),
-				waiting_for: null,
-				}
-				})(),
+			/*
+			 * 【2026-12-19 真实重打】接手信号：玩家在 modal 点一张手牌 ->
+			 * resolve_us_lend_lease_play 授予免费额外打出 + 回手（牌本就在手），
+			 * 服务端写 game.lend_lease_armed={card,token}；客户端收到新 token 时
+			 * 走 on_click_hand_card 真实出牌（仿 italy_chain_armed）。按阵营下发。
+			 */
+			const armed0 = game.lend_lease_armed
+			const lendArmed = armed0
+				? (faction_of_nation(llNat) === side
+					? { card: armed0.card, token: armed0.token }
+					: { waiting_for: llNat })
+				: null
+			return {
+			step: 'play',
+			nation: llNat,
+			hand: (game.hands[llNat] || []).map(id => {
+				const c = inst_card(id) || {}
+				return { id: id, name: c.name || ('卡' + id), type: c.type, img: c.img }
+			}),
+			lend_lease_armed: lendArmed,
+			waiting_for: null,
+			}
+			})(),
 				/* 17553 抗日义勇军：让权日本的挂起（仅日本可见弃牌面板；美国看到 waiting） */
 		us_japan_delegate: (function () {
 			const dg = game.us_japan_delegate
@@ -33232,6 +33022,13 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 			acts.resolve_us_lend_lease_select = 1
 		} else if (llNat && !dg.done && faction_of_nation(llNat) === side) {
 			acts.resolve_us_lend_lease_play = 1
+			/* 【2026-12-19 真实重打】接手后牌回手 + 免费额外打出权已授予，
+			   被委托国必须能发 play_card 才能真实出牌（仿 italy_chain awaitingPlay 分支）。
+			   未接手（无 extra_play.source==='lend_lease'）时不放行，避免抢在选牌前乱出牌。 */
+			if (game.extra_play && game.extra_play.source === 'lend_lease' &&
+				game.extra_play.nation === llNat && !dg.awaitingPlay.played) {
+				acts.play_card = 1
+			}
 		}
 		if (lend_lease_can_finish(game) && faction_of_nation(llNat) === side) {
 			acts.finish_lend_lease = 1
@@ -34005,6 +33802,17 @@ function action_play_card(game, side, current, arg) {
 				if (_ch && _ch.mode === 'order' && _ch.awaitingPlay)
 					_ch.awaitingPlay.played = true
 				game.italy_chain_armed = null
+			}
+			/*
+			 * 【2026-12-19】租借法案真实重打：这张免费手牌已被被委托国经真实 play_card 打出，
+			 * 记 awaitingPlay.played 供 lend_lease_can_finish 放行「结束委托」；清接手信号。
+			 * 牌效果仍挂起时由 can_finish 的硬挂起清单拦住，等结算完才允许归还。
+			 */
+			if (ep && ep.source === 'lend_lease') {
+				const _dg = game.delegate
+				if (_dg && _dg.mode === 'single' && _dg.awaitingPlay)
+					_dg.awaitingPlay.played = true
+				game.lend_lease_armed = null
 			}
 			/*
 			 * 【2026-10-08】17721 钢铁条约：意大利打出响应卡后，链式挂起给德国。
