@@ -1879,9 +1879,10 @@ const ECON_CARDS = {
 				space: '印度洋', side: AXIS, excludeSelf: true,
 				types: ['army'], faction: AXIS,
 			})
-			if (!k) return { ok: true, desc: '印度洋相邻地区无友方国家陆军，无效果' }
-			const lost = attrition_passive(game, target, 2 * k)
+			/* 卡面「获得2分」是独立一句，无条件成立；无友方陆军时损耗 0 张仍照常 +2 */
 			add_axis_score(game, 2)
+			if (!k) return { ok: true, desc: '印度洋相邻地区无友方国家陆军，德国获得 2 分' }
+			const lost = attrition_passive(game, target, 2 * k)
 			return { ok: true, desc: '印度洋相邻有 ' + k + ' 支友方国家陆军，' + target + ' 损耗 ' + lost.length + ' 张牌，德国获得 2 分' }
 		},
 	},
