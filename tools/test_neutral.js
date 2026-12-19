@@ -210,28 +210,33 @@ console.log('=== 7. 美国建设禁地（中立时） ===')
 {
 	const g = fresh()
 	eq(I.neutral_build_check(g, '美国', SP('不列颠')).ok, false, '7.1 中立美国不可在不列颠建设')
-	eq(I.neutral_build_check(g, '美国', SP('北欧')).ok, false, '7.2 中立美国不可在北欧建设')
+	eq(I.neutral_build_check(g, '美国', SP('莫斯科')).ok, false, '7.2 中立美国不可在莫斯科建设')
 
-	/* 北欧的邻接地区也不可 */
-	const osloNbrs = d.spaces[SP('北欧')].connections
-	ok(osloNbrs.length > 0, '7.3 北欧有邻接地区（测试前提）')
-	for (const nb of osloNbrs) {
+	/* 莫斯科的邻接地区也不可 */
+	const moscowNbrs = d.spaces[SP('莫斯科')].connections
+	ok(moscowNbrs.length > 0, '7.3 莫斯科有邻接地区（测试前提）')
+	for (const nb of moscowNbrs) {
 		const r = I.neutral_build_check(g, '美国', nb)
-		eq(r.ok, false, '7.4 中立美国不可在 北欧的邻接区 ' + d.name_of(nb) + ' 建设')
+		eq(r.ok, false, '7.4 中立美国不可在 莫斯科的邻接区 ' + d.name_of(nb) + ' 建设')
 	}
 
+	/* 北海、波罗的海、北欧不再属于禁地（规则书禁地是莫斯科及其相邻地区） */
+	eq(I.neutral_build_check(g, '美国', SP('北海')).ok, true, '7.5 中立美国可在北海建设')
+	eq(I.neutral_build_check(g, '美国', SP('波罗的海')).ok, true, '7.6 中立美国可在波罗的海建设')
+	eq(I.neutral_build_check(g, '美国', SP('北欧')).ok, true, '7.7 中立美国可在北欧建设')
+
 	/* 其他地方可以 */
-	eq(I.neutral_build_check(g, '美国', SP('美国')).ok, true, '7.5 中立美国可在本土建设')
+	eq(I.neutral_build_check(g, '美国', SP('美国')).ok, true, '7.8 中立美国可在本土建设')
 
 	/* 参战后解除 */
 	I.end_neutral(g, '美国', '测试')
-	eq(I.neutral_build_check(g, '美国', SP('不列颠')).ok, true, '7.6 参战后不列颠解禁')
-	eq(I.neutral_build_check(g, '美国', SP('北欧')).ok, true, '7.7 参战后北欧解禁')
+	eq(I.neutral_build_check(g, '美国', SP('不列颠')).ok, true, '7.9 参战后不列颠解禁')
+	eq(I.neutral_build_check(g, '美国', SP('莫斯科')).ok, true, '7.10 参战后莫斯科解禁')
 }
 {
 	/* 苏联没有建设禁地 */
 	const g = fresh()
-	eq(I.neutral_build_check(g, '苏联', SP('不列颠')).ok, true, '7.8 中立苏联无不列颠禁地')
+	eq(I.neutral_build_check(g, '苏联', SP('不列颠')).ok, true, '7.11 中立苏联无不列颠禁地')
 }
 
 console.log('=== 8. 中立苏联的印度扣分 ===')

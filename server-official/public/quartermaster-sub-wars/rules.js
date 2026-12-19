@@ -10180,7 +10180,8 @@ function can_build_at(game, nation, space, type) {
 	/*
 	 * ---------- 中立限制（苏联/美国参战规则）----------
 	 * easy_rule 明确：中立的美国不允许在〈不列颠群岛〉建设或征召部队，
-	 * 也不允许在〈奥斯陆〉或其相邻地区建设或征召部队。
+	 * 也不允许在〈莫斯科〉或其相邻地区建设或征召部队。
+	 * （规则书原文为〈莫斯科〉，早先 OCR 误识别成〈奥斯陆〉。）
 	 * 这里对所有中立国统一检查（目前只有美国配了禁地）。
 	 */
 	const neutralBuild = neutral_build_check(game, nation, space)
@@ -10645,7 +10646,7 @@ function can_recruit_at(game, nation, space, type) {
 	if (!sp) return { ok: false, reason: '地区不存在' }
 	type = type || 'army'
 
-	/* 中立限制：中立的美国不能在不列颠/北欧(及其邻接)建设【或征召】 */
+	/* 中立限制：中立的美国不能在不列颠/莫斯科(及其邻接)建设【或征召】 */
 	const neutralBuild = neutral_build_check(game, nation, space)
 	if (!neutralBuild.ok) return neutralBuild
 
@@ -11872,25 +11873,13 @@ const EVENT_EFFECTS = {
 		}],
 	},
 
-	/* ---- 17828 百团大战：中国在<中国>征召1支陆军，中国以此发起1次陆战（对相邻日军）---- */
+	/* ---- 17828 百团大战：中国在<中国>征召1支陆军，中国以此发起1次陆战（目标按新陆军实际位置判定）---- */
 	'17828': {
 		name: '百团大战',
 		actor: '中国',
 		steps: [
 			{ op: 'recruit', type: 'army', spaces: space_ids_expand(['中国']), as: '中国', pick: 1 },
-			{ op: 'battle', kind: 'land', useNewPiece: true, as: '中国',
-				spacesFn: (game, actor) => {
-					/* 目标：与中国地区相邻的、有日军(陆军)的地区 */
-					const out = []
-					for (const cn of space_ids_expand(['中国'])) {
-						for (const nb of (data.spaces[cn].connections || [])) {
-							const hasJp = pieces_on(game, nb).some(p =>
-								game.piece_nation[p] === '日本' && game.piece_type[p] === 'army')
-							if (hasJp && out.indexOf(nb) < 0) out.push(nb)
-						}
-					}
-					return out
-				} },
+			{ op: 'battle', kind: 'land', useNewPiece: true, as: '中国' },
 		],
 	},
 
@@ -20211,8 +20200,13 @@ const RESPONSE_EFFECT_IMPL = {
 			}).candidates || [])
 			if (!others.length)
 				return { ok: true, desc: desc1 + '（无可再战的海域）' }
+			/*
+			 * 【2026-12-19 玩家口径】第一次海战触发的嵌套响应（如 15430 奇袭）
+			 * 必须先询问、先结算；本卡"是否再战"要等奇袭海战+陆战都完成后才恢复。
+			 * 用 defer 把 ask2 排到延期栈，pending 会把它压在奇袭帧之上抢先询问。
+			 */
 			return {
-				pending: true,
+				defer: true,
 				kind: 'option',
 				candidates: [
 					{ id: 1, name: '再发起 1 次海战（共 2 次）' },
@@ -21411,8 +21405,17 @@ function request_responses(game, on, ctx, pre, opt) {
 	 *
 	 * 守卫：仅当活动栈里【还有别的帧】（即本次事件之前已压了别的链）时才 defer。
 	 * 否则（没有 piece_removed 卡）立即 defer 会被立刻 promote，白推一次还多一条日志。
+	 *
+	 * 【2026-12-19 修复·game 6885 同组响应卡嵌套顺序】再增加 !game._resp_settling：
+	 * 当 battle 由【响应卡 effect 内部发起的战斗】派发时（effect 执行期间该标志为 true），
+	 * 活动栈里的其它帧是【外层响应组的兄弟帧/残留帧】，不是本次战斗的 piece_removed 链。
+	 * 此时若照旧 deferToTail，会把嵌套响应帧（如潜艇支援战②触发的 15430 奇袭）
+	 * 压进延期栈尾部，导致外层空降/特陆战先发动、奇袭被劈成两半。
+	 * 按响应栈铁律「之上=嵌套先结算」，这类帧应留在活动栈顶先结算。
+	 * 纯 play_card 战斗（_resp_settling=false）不受影响，仍 deferToTail。
 	 */
-	if (opt && opt.deferToTail && (game.response_stack || []).length > _pushed.length) {
+	if (opt && opt.deferToTail && !game._resp_settling &&
+		(game.response_stack || []).length > _pushed.length) {
 		for (const f of _pushed) {
 			remove_response_frame(game, f)
 			defer_response_frame(game, f)
@@ -21569,9 +21572,15 @@ function response_group_ordered(frames) {
 /* 【栈重构·第二期】递延续打帧暂存独立数组（不在活动栈顶，待 response_stack
  * 清空后再由 promote_deferred_response 压回成为活动帧）。彻底取代旧全局
  * game.deferred_response_choice。 */
-function defer_response_frame(game, frame) {
+function defer_response_frame(game, frame, front) {
 	game.deferred_response_stack = game.deferred_response_stack || []
-	game.deferred_response_stack.push(frame)
+	/*
+	 * 【2026-12-19】嵌套响应卡 defer 时，外层续打可能已经排在延期栈里。
+	 * 此时本卡续打必须插到队首：先做完内层卡（如奇袭海战+陆战），才回到外层 ask2。
+	 * 默认 push 保持 deferToTail / 同组兄弟帧的既有 FIFO 顺序不变。
+	 */
+	if (front) game.deferred_response_stack.unshift(frame)
+	else game.deferred_response_stack.push(frame)
 	return frame
 }
 
@@ -27011,7 +27020,8 @@ function phase_supply(game, nation) {
  *     · 中立的美国不可以对轴心国发动战斗或夺取制空权
  *       —— 但可以执行卡牌效果中的"消灭"，也可以打出和执行【经济战】
  *     · 中立的美国不允许在〈不列颠群岛〉建设或征召部队
- *     · 中立的美国不允许在〈奥斯陆〉或其相邻地区建设或征召部队
+ *     · 中立的美国不允许在〈莫斯科〉或其相邻地区建设或征召部队
+ *       （规则书原文为〈莫斯科〉，早先 OCR 误识别成〈奥斯陆〉）
  *   结束中立（满足其一）：
  *     · 美国被轴心国攻击
  *     · 轴心国占领了除其自身大本营以外的至少 3 个补给点
@@ -27043,11 +27053,11 @@ const NEUTRAL_RULES = {
 		enemies: ['德国', '意大利', '日本'],
 		/*
 		 * 〈不列颠群岛〉-> 不列颠（id=2，大本营即不列颠本岛）
-		 * 〈奥斯陆〉-> 北欧（id=4，挪威/奥斯陆所在地区）
-		 * 后者是"奥斯陆【或其相邻地区】"，运行时用邻接展开。
+		 * 〈莫斯科〉-> 莫斯科（id=9，苏联大本营；早先 OCR 误识别成〈奥斯陆〉）
+		 * 后者是"莫斯科【或其相邻地区】"，运行时用邻接展开。
 		 */
-		no_build: ['不列颠', '北欧'],
-		no_build_plus_neighbors: ['北欧'],
+		no_build: ['不列颠', '莫斯科'],
+		no_build_plus_neighbors: ['莫斯科'],
 	},
 }
 
@@ -27250,7 +27260,7 @@ function neutral_build_check(game, nation, space) {
 		}
 
 	/*
-	 * "奥斯陆【或其相邻地区】"：把禁区的邻接地区一起纳入。
+	 * "莫斯科【或其相邻地区】"：把禁区的邻接地区一起纳入。
 	 * 用邻接表判断，避免硬编码一长串地名。
 	 */
 	for (const name of (rule.no_build_plus_neighbors || [])) {
@@ -36239,6 +36249,8 @@ function action_resolve_response_choice(game, side, current, arg) {
 					/* 先记下本帧原位置：搬"外层残留帧"时用它区分「之下」与「之上（嵌套）」 */
 					const _pcIdx = (game.response_stack || []).indexOf(pc)
 					 remove_response_frame(game, pc)
+					/* 【2026-12-19】活动栈已空但延期栈已有外层续打：本卡续打插队首 */
+					const _front = !(game.response_stack || []).length && !!(game.deferred_response_stack || []).length
 					const df = {
 						card_id: pc.card_id,
 						card_face: pc.card_face,
@@ -36255,7 +36267,7 @@ function action_resolve_response_choice(game, side, current, arg) {
 						group_id: pc.group_id,
 						group_idx: pc.group_idx,
 					}
-					defer_response_frame(game, df)
+					defer_response_frame(game, df, _front)
 					/*
 					 * 【2026-10-20 修复·同组多张响应卡交错生效】
 					 * 本卡把自己的续打排进延期栈后，活动栈里还剩同组的兄弟帧 ——
@@ -40557,7 +40569,9 @@ function do_action(state, current, action, arg) {
 						/* 先记下本帧原位置：下面搬"外层残留帧"要用它区分「之下」与「之上（嵌套）」 */
 						const _fIdx = (game.response_stack || []).indexOf(f)
 						game.response_stack = game.response_stack.filter(x => x !== f)
-						defer_response_frame(game, df)
+						/* 【2026-12-19】活动栈已空但延期栈已有外层续打：本卡续打插队首 */
+						const _front = !(game.response_stack || []).length && !!(game.deferred_response_stack || []).length
+						defer_response_frame(game, df, _front)
 						/*
 						 * 【2026-10-20 修复·同组多张响应卡交错生效】
 						 * 旧实现这里 `continue` 到下一帧 —— 本卡续打还在延期栈排队，
