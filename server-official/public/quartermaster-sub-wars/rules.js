@@ -19264,6 +19264,37 @@ RESPONSE_EFFECTS['18012'] = {
 	notes: '德国的计分阶段开始时：本回合内德国每损耗过1张牌，损耗1张牌',
 }
 
+/*
+ * 【苏联军备 18015】反间谍总局：
+ * 任一国家的回合开始时：选择1张德国或意大利[军备卡]或[响应卡]，将其暗牌弃置。
+ * 口径（用户裁定）：苏联/日本回合开始派发；目标放宽为任意敌方（轴心）暗置 RESPONSE/ARMAMENT；
+ * 苏联不是卡主人 -> 候选只给 {id} 画卡背（face_down），公开日志「内容不明」。
+ */
+RESPONSE_EFFECTS['18015'] = {
+	name: '反间谍总局',
+	actor: '苏联',
+	trigger: {
+		on: 'nation_turn_start',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES || !ctx || (ctx.nation !== '苏联' && ctx.nation !== '日本')) return false
+			return _suFacedownCands(g).length > 0
+		},
+	},
+	notes: '任一国家的回合开始时：选择1张敌方暗置[军备卡]或[响应卡]，将其暗牌弃置',
+}
+
+/* 18015 候选：轴心暗置的 RESPONSE / ARMAMENT（instance_id 列表） */
+function _suFacedownCands(game) {
+	const out = []
+	for (const r of (game.table_responses || [])) {
+		if (r.owner_side !== AXIS) continue
+		const c = inst_card(r.card_id)
+		if (!c || (c.type !== 'RESPONSE' && c.type !== 'ARMAMENT')) continue
+		out.push(r.card_id)
+	}
+	return out
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21098,6 +21129,29 @@ const RESPONSE_EFFECT_IMPL = {
 					? '（牌库不足扣 ' + lost.attrition_short + ' 分）' : ''),
 		}
 	},
+
+	/* 【苏联军备 18015】反间谍总局：暗牌弃置 1 张轴心暗置 RESPONSE/ARMAMENT */
+	'18015': (game, side, ctx, choice) => {
+		const cands = _suFacedownCands(game)
+		if (!cands.length) return { ok: false, desc: '（没有可暗牌弃置的敌方暗置卡）' }
+		if (choice === undefined || choice === null) {
+			return {
+				pending: true, kind: 'card', face_down: true,
+				candidates: cands.map(id => ({ id: id })),
+				prompt: '《反间谍总局》选择 1 张敌方暗置的军备卡或响应卡暗牌弃置',
+			}
+		}
+		const cid = String(choice)
+		if (cands.indexOf(cid) < 0) return { ok: false, desc: '（所选暗置卡不在候选内）' }
+		const c = inst_card(cid)
+		const idx = (game.table_responses || []).findIndex(r => String(r.card_id) === cid)
+		const row = idx >= 0 ? game.table_responses[idx] : null
+		if (idx >= 0) game.table_responses.splice(idx, 1)
+		const owner = (row && row.nation) || (c && c.nation) || '德国'
+		game.discard[owner] = game.discard[owner] || []
+		game.discard[owner].push(cid)
+		return { ok: true, desc: '【反间谍总局】暗牌弃置了 1 张敌方暗置卡（内容不明）' }
+	},
 }
 
 /* ============================================================
@@ -21788,6 +21842,14 @@ function response_reconcile_active(game) {
 			 */
 			reconcile_handoff(game, 'response')
 			if (!game.pending_battle && !(game.battle_in_progress || 0)) promote_deferred_response(game)
+			/* 【2026-12-25 · SU-A6】响应栈清空后，补开被 18015 响应窗口延后的本回合国 armed 窗口
+			 * （严格串行：非本国响应先结算完，再问本回合国 armed，两窗口零共存、不抢让权） */
+			if (game._deferred_nation_turn_armed && !top_response_frame(game) &&
+				!(game.response_queue || []).length && !game.pending_status_ask) {
+				const defNation = game._deferred_nation_turn_armed
+				game._deferred_nation_turn_armed = null
+				offer_armed_effects(game, 'nation_turn_start', { nation: defNation })
+			}
 			/* 【2026-10-22】响应清空后，续跑被响应窗口挂起的 17729 卡佩里尼链
 			 * （早先推进到一半时开出了响应窗口，见 advance_italy_chain 的守卫） */
 			resume_italy_chain(game)
@@ -27257,12 +27319,29 @@ function phase_resource(game, nation) {
 	game.resource_swaps = game.resource_swaps || {}
 	game.resource_swaps[nation] = 0
 	game.phase_note = nation + ' 资源再分配阶段（可弃 3 张牌换 1 张基本卡，每回合一次）'
-	/* 【2026-10-19】17805 红色管弦乐队：苏/德/英 各自回合开始（resource 阶段进入 = 该国回合开始）
-	 * 触发苏联的 armed 窗口（when:'nation_turn_start'）。
-	 * 【2026-11-08 新增日本】15411《夜间运输》改为"日本回合开始时询问"，
-	 * 因此日本也派发同一窗口（17805 自身 ready/actor 仍只认苏/德/英，不受影响）。 */
-	if (nation === '苏联' || nation === '德国' || nation === '英国' || nation === '日本')
+	/* 防跨回合残留：每次进入 resource 先清「延后开 armed」标记 */
+	game._deferred_nation_turn_armed = null
+	/*
+	 * 【2026-12-25 · SU-A6 18015 反间谍总局】严格串行：非本国响应窗口先于本回合国 armed 窗口。
+	 * 苏联/日本回合开始派发 nation_turn_start 响应栈（18015 苏联军备，owner_side=allies）；
+	 * 若压入了响应帧，则把本回合的 armed 窗口（17805/15411）延后到响应栈清空后再开，
+	 * 由 response_reconcile_active 的空栈分支补开 —— 两窗口零共存，不抢让权。
+	 * 德国/英国回合不派发 18015，维持原 armed 派发。
+	 */
+	if (nation === '苏联' || nation === '日本') {
+		const pushed = request_responses(game, 'nation_turn_start', { nation })
+		if (pushed && pushed.length) {
+			game._deferred_nation_turn_armed = nation
+		} else {
+			offer_armed_effects(game, 'nation_turn_start', { nation })
+		}
+	} else if (nation === '德国' || nation === '英国') {
+		/* 【2026-10-19】17805 红色管弦乐队：苏/德/英 各自回合开始（resource 阶段进入 = 该国回合开始）
+		 * 触发苏联的 armed 窗口（when:'nation_turn_start'）。
+		 * 【2026-11-08 新增日本】15411《夜间运输》改为"日本回合开始时询问"，
+		 * 因此日本也派发同一窗口（17805 自身 ready/actor 仍只认苏/德/英，不受影响）。 */
 		offer_armed_effects(game, 'nation_turn_start', { nation })
+	}
 }
 
 function phase_supply(game, nation) {
@@ -31187,6 +31266,8 @@ exports.view = function (state, current) {
 				name: pc.name,
 				kind: pc.kind,
 				prompt: pc.prompt,
+				/* 【2026-12-25 · SU-A6 18015】暗牌候选：只给 {id} + face_down，不暴露卡名/卡图 */
+				face_down: !!pc.face_down,
 				/* 【2026-10-31】被拦截的卡（15329 反潜战术 / 17736 王牌飞行员 等 pre-cancel 响应卡） */
 				target: view_intercept_target(pc.ctx, pc.on),
 				/*
@@ -31202,7 +31283,9 @@ exports.view = function (state, current) {
 				candidates: (pc.candidates || []).map(x =>
 					(x && typeof x === 'object')
 						? (pc.kind === 'card'
-							? { id: x.id, name: x.name || '', face: x.face, type: x.type, img: x.img, text: x.text }
+							? (pc.face_down
+								? { id: x.id }
+								: { id: x.id, name: x.name || '', face: x.face, type: x.type, img: x.img, text: x.text })
 							: { id: x.id, name: x.name || '' })
 						: { id: x, name: data.name_of(x) || String(x) }),
 			}
@@ -40842,6 +40925,8 @@ function do_action(state, current, action, arg) {
 						f.candidates = r.candidates || []
 						f.prompt = r.prompt || ('请选择《' + c.name + '》的目标')
 						f.extra = r.extra || null
+						/* 【2026-12-25 · SU-A6 18015】暗牌候选标记透传到栈帧 -> view.response_choice */
+						f.face_down = !!r.face_down
 						remove_response_frame(game, f)
 						push_response_frame(game, f)
 						game.log.push('【响应】《' + c.name + '》需要选择：' + f.prompt)

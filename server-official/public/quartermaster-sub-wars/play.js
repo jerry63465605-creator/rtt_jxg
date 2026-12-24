@@ -9367,8 +9367,18 @@ function update_response_choice_box() {
 			if (box) {
 				const grid = document.createElement('div')
 				grid.className = 'card-grid'
-				for (const c of cands)
-					grid.appendChild(card_elt(c, () => submit(c.id)))
+				for (const c of cands) {
+					/* 【2026-12-25 · SU-A6 18015】face_down：选择方非卡主人，画卡背（身份不明） */
+					if (rc.face_down) {
+						const d = build_response_card_elt(null, false)
+						d.title = '暗置的敌方军备卡或响应卡（背面向上，身份不明）'
+						d.style.cursor = 'pointer'
+						d.addEventListener('click', () => submit(c.id))
+						grid.appendChild(d)
+					} else {
+						grid.appendChild(card_elt(c, () => submit(c.id)))
+					}
+				}
 				box.appendChild(grid)
 			}
 		}
