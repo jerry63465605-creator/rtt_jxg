@@ -1076,6 +1076,24 @@ const EFFECTS = {
 			effect: [{ op: 'recruit', space: '巴尔干', type: 'army', n: 1 }],
 		},
 	},
+
+	/* [紧张度+1] 在<非洲东部>征召陆军。 */
+	'11301': {
+		name: '入侵埃塞俄比亚',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'recruit', space: '非洲东部', type: 'army', n: 1 }],
+		},
+	},
+
+	/* [紧张度-1] 在<非洲北部>征召陆军。 */
+	'11308': {
+		name: '罗马协定',
+		seg1: {
+			cost: [{ op: 'tension', delta: -1 }],
+			effect: [{ op: 'recruit', space: '非洲北部', type: 'army', n: 1 }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
