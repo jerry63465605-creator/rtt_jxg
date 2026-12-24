@@ -1106,6 +1106,24 @@ const EFFECTS = {
 			],
 		},
 	},
+
+	/* [紧张度-1] [除非美国弃置1张手牌] 获得3分。
+	 * 两段分离（方案 B）：tension-1 只在 seg1 付一次，blocker 在 seg2，
+	 * 避开 blocker 恢复重入 runSegment 重复 payCost 的引擎陷阱（同 18409）。 */
+	'11306': {
+		name: '美国优先',
+		seg1: {
+			cost: [{ op: 'tension', delta: -1 }],
+		},
+		seg2: {
+			blocker: {
+				targets: ['美国'],
+				cost: { op: 'discard_hand', n: 1 },
+				label: '除非美国弃置 1 张手牌',
+			},
+			effect: [{ op: 'score', n: 3 }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
