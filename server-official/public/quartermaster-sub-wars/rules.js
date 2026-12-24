@@ -19197,6 +19197,21 @@ RESPONSE_EFFECTS['18014'] = {
 	notes: '苏联陆军被攻击移除后：移除1支苏联陆军，在战斗地区建设1支苏联陆军',
 }
 
+/*
+ * 【苏联军备 18021】敌后根据地：计分阶段开始时：中国在<中国>之一征召1支陆军。
+ * <中国> 走 REGION_GROUPS 展开（space_ids_expand），执行主体是中国（actor 中国）；
+ * 候选不做合法性预筛，交 recruit_piece 报原因（同 15448 泰国 / 18316 英镑区口径）。
+ */
+RESPONSE_EFFECTS['18021'] = {
+	name: '敌后根据地',
+	actor: '苏联',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => !!(ctx && ctx.nation === '苏联' && side === ALLIES),
+	},
+	notes: '计分阶段开始时：中国在<中国>之一征召1支陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -20971,6 +20986,28 @@ const RESPONSE_EFFECT_IMPL = {
 	/* 【苏联军备 18013/18014 坦克/纵深双生】：移除 1 支苏联陆军，在战斗地区建设 1 支 */
 	'18013': (game, side, ctx, choice) => _suArmyTradeImpl(game, side, ctx, choice, 'T-34坦克'),
 	'18014': (game, side, ctx, choice) => _suArmyTradeImpl(game, side, ctx, choice, '大纵深作战'),
+
+	/* 【苏联军备 18021】敌后根据地：中国在<中国>之一征召 1 支陆军 */
+	'18021': (game, side, ctx, choice) => {
+		const spaces = space_ids_expand(['中国'])
+		if (!spaces.length) return { ok: false, desc: '（找不到<中国>地区）' }
+		if (choice === undefined || choice === null) {
+			return {
+				pending: true, kind: 'space',
+				candidates: spaces.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《敌后根据地》选择中国征召陆军的地区',
+			}
+		}
+		const sp = Number(choice)
+		if (spaces.indexOf(sp) < 0) return { ok: false, desc: '（所选地区不在<中国>范围内）' }
+		const r = recruit_piece(game, '中国', 'army', sp)
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('中国在<' + data.name_of(sp) + '>征召 1 支陆军')
+				: ('（征召失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
 }
 
 /* ============================================================
