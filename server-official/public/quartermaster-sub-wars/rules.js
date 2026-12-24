@@ -19212,6 +19212,25 @@ RESPONSE_EFFECTS['18021'] = {
 	notes: '计分阶段开始时：中国在<中国>之一征召1支陆军',
 }
 
+/*
+ * 【苏联军备 18020】佐尔格特工：
+ * 若苏联未对德国发起战斗，德国对苏联发起战斗后：在<莫斯科>或相邻地区征召1支陆军。
+ * 前提标记 game.ongoing.su_attacked_germany 由 apply_ongoing_battle_effects ③ 段维护。
+ */
+RESPONSE_EFFECTS['18020'] = {
+	name: '佐尔格特工',
+	actor: '苏联',
+	trigger: {
+		on: 'battle',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES) return false
+			if (!ctx || ctx.nation !== '德国' || ctx.victimNation !== '苏联') return false
+			return !(g.ongoing && g.ongoing.su_attacked_germany)
+		},
+	},
+	notes: '若苏联未对德国发起战斗，德国对苏联发起战斗后：在<莫斯科>或相邻地区征召1支陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21008,6 +21027,30 @@ const RESPONSE_EFFECT_IMPL = {
 				: ('（征召失败：' + ((r && r.reason) || '') + '）'),
 		}
 	},
+
+	/* 【苏联军备 18020】佐尔格特工：<莫斯科>或相邻地区征召 1 支苏联陆军 */
+	'18020': (game, side, ctx, choice) => {
+		const mos = space_id_of('莫斯科')
+		if (mos == null) return { ok: false, desc: '（找不到<莫斯科>）' }
+		const spaces = [Number(mos)].concat(
+			neighbors_of(game, Number(mos), faction_of_nation('苏联')).map(Number))
+		if (choice === undefined || choice === null) {
+			return {
+				pending: true, kind: 'space',
+				candidates: spaces.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《佐尔格特工》选择征召陆军的地区（<莫斯科>或相邻）',
+			}
+		}
+		const sp = Number(choice)
+		if (spaces.indexOf(sp) < 0) return { ok: false, desc: '（所选地区不在<莫斯科>及相邻范围内）' }
+		const r = recruit_piece(game, '苏联', 'army', sp)
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('在<' + data.name_of(sp) + '>征召 1 支苏联陆军')
+				: ('（征召失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
 }
 
 /* ============================================================
@@ -21495,28 +21538,42 @@ function apply_ongoing_battle_effects(game, on, ctx, pre) {
 	 * 此时不构成“对某国发起战斗”，跳过。
 	 */
 	const pacts = (game.ongoing || {}).soviet_japan_pact
-	if (!pacts || !ctx || !ctx.victimNation) return
-	for (const key of Object.keys(pacts)) {
-		const pact = pacts[key]
-		if (!pact || pact.broken) continue
-		const attacker = ctx.nation
-		const victim = ctx.victimNation
+	if (pacts && ctx && ctx.victimNation) {
+		for (const key of Object.keys(pacts)) {
+			const pact = pacts[key]
+			if (!pact || pact.broken) continue
+			const attacker = ctx.nation
+			const victim = ctx.victimNation
 
-		/* 条约持有方先动手 -> 该条约永久作废 */
-		if (attacker === pact.owner && victim === pact.target) {
-			pact.broken = true
-			game.log.push('【' + key + ' 中立条约】' + pact.owner +
-				' 先对 ' + pact.target + ' 发起战斗，条约作废')
-			continue
+			/* 条约持有方先动手 -> 该条约永久作废 */
+			if (attacker === pact.owner && victim === pact.target) {
+				pact.broken = true
+				game.log.push('【' + key + ' 中立条约】' + pact.owner +
+					' 先对 ' + pact.target + ' 发起战斗，条约作废')
+				continue
+			}
+			/* 目标方先动手 -> 目标方失分（按阵营扣分） */
+			if (attacker === pact.target && victim === pact.owner) {
+				pact.broken = true
+				const pts = -Math.abs(pact.points || 4)
+				if (faction_of_nation(attacker) === AXIS) add_axis_score(game, pts)
+				else add_allied_score(game, pts)
+				game.log.push('【' + key + ' 中立条约】' + attacker +
+					' 对 ' + pact.owner + ' 发起战斗，失去 ' + Math.abs(pts) + ' 分')
+			}
 		}
-		/* 目标方先动手 -> 目标方失分（按阵营扣分） */
-		if (attacker === pact.target && victim === pact.owner) {
-			pact.broken = true
-			const pts = -Math.abs(pact.points || 4)
-			if (faction_of_nation(attacker) === AXIS) add_axis_score(game, pts)
-			else add_allied_score(game, pts)
-			game.log.push('【' + key + ' 中立条约】' + attacker +
-				' 对 ' + pact.owner + ' 发起战斗，失去 ' + Math.abs(pts) + ' 分')
+	}
+
+	/* ---- ③ 18020 佐尔格特工：记录「苏联是否对德国发起过战斗」（轻量标记，仿 ② 的 pact.broken）----
+	 * 只要苏联作为攻击方对德国发起战斗（victimNation==='德国'），置永久标记；
+	 * 18020 的 filter 读此标记作为「若苏联未对德国发起战斗」前提。
+	 * 挂在 battle 唯一汇聚点、!pre、前奏守卫之前 —— 与 ② 同口径。
+	 */
+	if (ctx && ctx.nation === '苏联' && ctx.victimNation === '德国') {
+		game.ongoing = game.ongoing || {}
+		if (!game.ongoing.su_attacked_germany) {
+			game.ongoing.su_attacked_germany = true
+			game.log.push('【18020 佐尔格特工】苏联对德国发起战斗，佐尔格特工前提失效')
 		}
 	}
 }
