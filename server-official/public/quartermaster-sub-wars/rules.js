@@ -19295,6 +19295,69 @@ function _suFacedownCands(game) {
 	return out
 }
 
+/* ---- 【苏联军备 18016 米格设计局】部署或调度空军 + 夺取制空权 ----
+ * 卡面：空军阶段开始时：部署或调度1支空军。发起1次夺取制空权。
+ * 口径（用户确认）：①部署/调度二选一（同 15208/15408）；②两段依次结算，
+ *   某段无合法目标则跳过；③夺取制空权复用 air_seize_spaces + seize_air（同 17815）。
+ */
+function _suAirDeployCands(game) {
+	const out = []
+	for (const sid in data.spaces) {
+		const n = Number(sid)
+		if (can_deploy_air(game, '苏联', n).ok) out.push(n)
+	}
+	return out
+}
+
+function _suAirMoveCands(game) {
+	const airs = list_pieces(game, { types: ['air'], nation: '苏联' })
+	if (!airs.length) return []
+	const out = []
+	for (const sid in data.spaces) {
+		const n = Number(sid)
+		if (!can_deploy_air(game, '苏联', n).ok) continue
+		/* 存在一支不在目标格的苏联空军可调度过去 */
+		if (airs.some(a => Number(game.location[a]) !== n)) out.push(n)
+	}
+	return out
+}
+
+/* 部署或调度落地：deploy -> build_piece；move -> 改 location + after_deploy_air 上报 */
+function _suAirDeployOrMove(game, mode, sp) {
+	if (mode === 'move') {
+		const airs = list_pieces(game, { types: ['air'], nation: '苏联' })
+			.filter(a => Number(game.location[a]) !== Number(sp))
+		if (!airs.length) return { ok: false, reason: '没有可调度的苏联空军' }
+		const air = airs[0]
+		const from = game.location[air]
+		game.location[air] = Number(sp)
+		refresh(game)
+		offer_armed_effects(game, 'after_deploy_air', { space: Number(sp), nation: '苏联', piece_id: air })
+		return { ok: true, desc: '调度空军 ' + data.name_of(from) + ' → ' + data.name_of(Number(sp)) }
+	}
+	const r = build_piece(game, '苏联', 'air', Number(sp))
+	return {
+		ok: !!(r && r.ok !== false),
+		desc: (r && r.ok !== false)
+			? ('在' + data.name_of(Number(sp)) + '部署 1 支苏联空军')
+			: ('（部署失败：' + ((r && r.reason) || '未知') + '）'),
+	}
+}
+
+RESPONSE_EFFECTS['18016'] = {
+	name: '米格设计局',
+	actor: '苏联',
+	trigger: {
+		on: 'airforce',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES || !ctx || ctx.nation !== '苏联') return false
+			return _suAirDeployCands(g).length > 0 || _suAirMoveCands(g).length > 0 ||
+				air_seize_spaces(g, '苏联').length > 0
+		},
+	},
+	notes: '空军阶段开始时：部署或调度1支空军，发起1次夺取制空权',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21151,6 +21214,90 @@ const RESPONSE_EFFECT_IMPL = {
 		game.discard[owner] = game.discard[owner] || []
 		game.discard[owner].push(cid)
 		return { ok: true, desc: '【反间谍总局】暗牌弃置了 1 张敌方暗置卡（内容不明）' }
+	},
+
+	/*
+	 * 【苏联军备 18016 米格设计局】两段式多步：
+	 *   ① 部署或调度 1 支苏联空军（二选一，再选地区）
+	 *   ② 发起 1 次夺取制空权（air_seize_spaces + seize_air）
+	 * 某段无合法目标则跳过该段；extra.step 串联，desc1 透传①结果。
+	 */
+	'18016': (game, side, ctx, choice, extra) => {
+		extra = extra || {}
+		const depCands = _suAirDeployCands(game)
+		const movCands = _suAirMoveCands(game)
+
+		/* 进入第二段②：夺取制空权（必须【在①部署/调度之后】实时重算，
+		 * 因为①可能刚部署/调度出一支苏联空军，才使②具备发起条件） */
+		const toSeize = function (desc1) {
+			const seizeCands = air_seize_spaces(game, '苏联')
+			if (!seizeCands.length)
+				return { ok: true, desc: desc1 + '；（无相邻敌方空军可夺取制空权）' }
+			return {
+				pending: true, kind: 'space', extra: { step: 'seize', desc1: desc1 },
+				candidates: seizeCands.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《米格设计局》选择发起夺取制空权的地区',
+			}
+		}
+		if (extra.step === 'seize') {
+			const sp = Number(choice)
+			if (air_seize_spaces(game, '苏联').indexOf(sp) < 0)
+				return { ok: false, desc: '（所选地区不可夺取制空权）' }
+			const r = seize_air(game, '苏联', sp, null, { by: 'card' })
+			refresh(game)
+			const d2 = (r && r.ok !== false)
+				? ('在<' + data.name_of(sp) + '>发起夺取制空权')
+				: ('（夺取制空权失败：' + ((r && r.reason) || '未知') + '）')
+			return { ok: !!(r && r.ok !== false), desc: (extra.desc1 ? extra.desc1 + '；' : '') + d2 }
+		}
+
+		/* 第一段①选完地区 -> 落地部署/调度，转第二段② */
+		if (extra.step === 'air_place') {
+			const sp = Number(choice)
+			const cands = extra.mode === 'move' ? movCands : depCands
+			if (cands.indexOf(sp) < 0) return { ok: false, desc: '（所选地区不在候选内）' }
+			const r = _suAirDeployOrMove(game, extra.mode, sp)
+			if (!r.ok) return { ok: false, desc: r.desc }
+			return toSeize('【米格设计局】' + r.desc)
+		}
+
+		/* 第一段①选了部署/调度分支 -> 选目标地区 */
+		if (extra.step === 'air_choice') {
+			const mode = String(choice)
+			if (mode !== 'deploy' && mode !== 'move') return { ok: false, desc: '（无效的部署/调度选择）' }
+			const cands = mode === 'move' ? movCands : depCands
+			if (!cands.length)
+				return toSeize('【米格设计局】' + (mode === 'move' ? '（无可调度空军）' : '（无可部署地区）'))
+			return {
+				pending: true, kind: 'space', extra: { step: 'air_place', mode: mode },
+				candidates: cands.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《米格设计局》选择' + (mode === 'move' ? '调度' : '部署') + '空军的目标地区',
+			}
+		}
+
+		/* 第一段①入口：决定部署/调度选项，无可选则跳过①直接进② */
+		const canDeploy = depCands.length > 0
+		const canMove = movCands.length > 0
+		if (!canDeploy && !canMove) return toSeize('【米格设计局】（无空军可部署或调度）')
+		if (canDeploy && !canMove) {
+			return {
+				pending: true, kind: 'space', extra: { step: 'air_place', mode: 'deploy' },
+				candidates: depCands.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《米格设计局》选择部署空军的目标地区',
+			}
+		}
+		if (!canDeploy && canMove) {
+			return {
+				pending: true, kind: 'space', extra: { step: 'air_place', mode: 'move' },
+				candidates: movCands.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《米格设计局》选择调度空军的目标地区',
+			}
+		}
+		return {
+			pending: true, kind: 'option', extra: { step: 'air_choice' },
+			candidates: [{ id: 'deploy', name: '部署 1 支新空军' }, { id: 'move', name: '调度已有空军' }],
+			prompt: '《米格设计局》：部署或调度 1 支空军',
+		}
 	},
 }
 
@@ -27306,6 +27453,10 @@ function phase_airforce(game, nation) {
 	game.air_done = game.air_done || {}
 	game.air_done[nation] = false
 	game.phase_note = nation + ' 空军阶段：打出《空军力量》 / 弃 1 张手牌调度空军（二选一）'
+	/* 【2026-12-25 · SU-A7 18016 米格设计局】仅苏联空军阶段派发 airforce 响应栈；
+	 * 空军阶段无 armed 窗口，无需串行，直接派发即可。 */
+	if (nation === '苏联')
+		request_responses(game, 'airforce', { nation: nation }, false)
 }
 
 /*
