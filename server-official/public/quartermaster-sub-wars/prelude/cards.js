@@ -1050,6 +1050,32 @@ const EFFECTS = {
 			effect: [{ op: 'recruit', space: '东欧', type: 'army', n: 1 }],
 		},
 	},
+
+	/* [紧张度+1] 在<巴尔干>征召陆军。[失去2分] <巴尔干>增加1个计分标记。 */
+	'11300': {
+		name: '入侵阿尔巴尼亚',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'recruit', space: '巴尔干', type: 'army', n: 1 }],
+		},
+		seg2: {
+			cost: [{ op: 'score', n: -2 }],
+			effect: [{ op: 'marker', space: '巴尔干', delta: 1 }],
+		},
+	},
+
+	/* [紧张度+1] <巴尔干>增加1个计分标记。[失去2分] 在<巴尔干>征召陆军。 */
+	'11310': {
+		name: '维也纳仲裁',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'marker', space: '巴尔干', delta: 1 }],
+		},
+		seg2: {
+			cost: [{ op: 'score', n: -2 }],
+			effect: [{ op: 'recruit', space: '巴尔干', type: 'army', n: 1 }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
