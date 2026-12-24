@@ -1094,6 +1094,18 @@ const EFFECTS = {
 			effect: [{ op: 'recruit', space: '非洲北部', type: 'army', n: 1 }],
 		},
 	},
+
+	/* [紧张度+1] 苏联损耗4张前奏牌，意大利获得1分。 */
+	'11302': {
+		name: '反共产国际协定',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [
+				{ op: 'attrition_prelude', n: 4, targets: ['苏联'] },
+				{ op: 'score', n: 1 },
+			],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
