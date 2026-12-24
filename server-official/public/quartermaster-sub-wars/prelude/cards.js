@@ -1124,6 +1124,28 @@ const EFFECTS = {
 			effect: [{ op: 'score', n: 3 }],
 		},
 	},
+
+	/* [紧张度+1] 在<地中海>征召1支海军。[若英国弃置1张手牌] 失去3分。
+	 * 等效实现（用户裁定）：先 -3，再用标准 blocker「除非英国弃 1 张手牌，否则 +3」抵消，
+	 * 复用 ask_enemy 实现字面「若英国弃牌 → 失3分」，零引擎改动。 */
+	'11303': {
+		name: '十二群岛基地',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [
+				{ op: 'recruit', space: '地中海', type: 'navy', n: 1 },
+				{ op: 'score', n: -3 },
+			],
+		},
+		seg2: {
+			blocker: {
+				targets: ['英国'],
+				cost: { op: 'discard_hand', n: 1 },
+				label: '除非英国弃置 1 张手牌',
+			},
+			effect: [{ op: 'score', n: 3 }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
