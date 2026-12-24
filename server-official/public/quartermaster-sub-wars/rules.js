@@ -19117,6 +19117,86 @@ RESPONSE_EFFECTS['18019'] = {
 	notes: '出牌阶段开始时：在<西伯利亚>相邻地区建设1支陆军',
 }
 
+/*
+ * 【苏联军备 18013/18014 坦克/纵深双生】
+ * 18013 T-34坦克：发起陆战后，移除1支苏联陆军：在战斗地区建设1支苏联陆军。
+ * 18014 大纵深作战：苏联陆军被攻击移除后，移除1支苏联陆军：在战斗地区建设1支苏联陆军。
+ * 两张效果完全相同，仅触发时点不同（battle / piece_removed）。
+ * 复用：remove_piece（14913 继续战争）、pick_unit_candidates、
+ *       build_piece + _armamentBuilding（14921 装甲掷弹兵）。
+ */
+function _suArmyTradeImpl(game, side, ctx, choice, cardName) {
+	const sp = Number(ctx && ctx.space)
+	if (!data.spaces[sp]) return { ok: false, desc: '（战斗地区解析失败）' }
+	const parts = []
+	/* 第一段：移除 1 支苏联陆军（玩家自选；无候选则跳过移除，仍尝试建设） */
+	const cands = pick_unit_candidates(game, { nation: '苏联', types: ['army'] })
+	if (choice === undefined || choice === null) {
+		if (!cands.length) {
+			/* 无苏联陆军可移除 -> 直接尝试建设，不弹空框 */
+			game._armamentBuilding = true
+			let r
+			try { r = build_piece(game, '苏联', 'army', sp) }
+			finally { game._armamentBuilding = false }
+			return {
+				ok: !!(r && r.ok !== false),
+				desc: (r && r.ok !== false)
+					? ('（无可移除的苏联陆军）在<' + data.name_of(sp) + '>建设 1 支苏联陆军')
+					: ('（建设失败：' + ((r && r.reason) || '未知') + '）'),
+			}
+		}
+		return {
+			pending: true, kind: 'piece',
+			candidates: cands.map(function (p) {
+				return { id: p, name: data.name_of(game.location[p]) + ' 的苏联陆军' }
+			}),
+			prompt: '《' + cardName + '》选择要移除的苏联陆军',
+		}
+	}
+	if (cands.indexOf(String(choice)) < 0)
+		return { ok: false, desc: '（所选部队不是苏联陆军）' }
+	const rmLoc = game.location[choice]
+	const rd = remove_piece(game, '苏联', choice, { no_responses: true })
+	parts.push((rd && rd.ok !== false)
+		? ('移除<' + data.name_of(rmLoc) + '>的 1 支苏联陆军')
+		: ('（移除失败：' + ((rd && rd.reason) || '未知') + '）'))
+	/* 第二段：在战斗地区建设 1 支苏联陆军 */
+	game._armamentBuilding = true
+	let rb
+	try { rb = build_piece(game, '苏联', 'army', sp) }
+	finally { game._armamentBuilding = false }
+	parts.push((rb && rb.ok !== false)
+		? ('在<' + data.name_of(sp) + '>建设 1 支苏联陆军')
+		: ('（建设失败：' + ((rb && rb.reason) || '未知') + '）'))
+	return { ok: !!(rb && rb.ok !== false), desc: parts.join('；') }
+}
+
+RESPONSE_EFFECTS['18013'] = {
+	name: 'T-34坦克',
+	actor: '苏联',
+	trigger: {
+		on: 'battle',
+		filter: (g, ctx, side) => {
+			if (g._armamentBattling) return false
+			return !!(ctx && ctx.nation === '苏联' && ctx.kind === 'land' && side === ALLIES)
+		},
+	},
+	notes: '发起陆战后：移除1支苏联陆军，在战斗地区建设1支苏联陆军',
+}
+
+RESPONSE_EFFECTS['18014'] = {
+	name: '大纵深作战',
+	actor: '苏联',
+	trigger: {
+		on: 'piece_removed',
+		filter: (g, ctx, side) => {
+			return !!(ctx && ctx.reason === 'piece_removed' &&
+				ctx.piece_nation === '苏联' && ctx.piece_type === 'army' && side === ALLIES)
+		},
+	},
+	notes: '苏联陆军被攻击移除后：移除1支苏联陆军，在战斗地区建设1支苏联陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -20887,6 +20967,10 @@ const RESPONSE_EFFECT_IMPL = {
 	'18017': (game, side, ctx, choice) => _suFactoryImpl(game, side, ctx, choice, '莫斯科', '图拉兵工厂'),
 	'18018': (game, side, ctx, choice) => _suFactoryImpl(game, side, ctx, choice, '乌克兰', '拖拉机厂'),
 	'18019': (game, side, ctx, choice) => _suFactoryImpl(game, side, ctx, choice, '西伯利亚', '乌拉尔工业区'),
+
+	/* 【苏联军备 18013/18014 坦克/纵深双生】：移除 1 支苏联陆军，在战斗地区建设 1 支 */
+	'18013': (game, side, ctx, choice) => _suArmyTradeImpl(game, side, ctx, choice, 'T-34坦克'),
+	'18014': (game, side, ctx, choice) => _suArmyTradeImpl(game, side, ctx, choice, '大纵深作战'),
 }
 
 /* ============================================================
