@@ -19034,6 +19034,89 @@ function _jpFollowSeaBattle(game, ctx, choice, cardId, cardName, noBaseDesc) {
 	}
 }
 
+/*
+ * 【苏联军备 18017/18018/18019 工厂三连】
+ * 卡面：出牌阶段开始时：在<锚点>相邻地区建设1支陆军。
+ * 三张同构，仅换锚点地区；候选统一走 build_candidate_spaces(...,{near:base})
+ * （阵营视角邻接，含海峡；opt.near 含本格，故显式排除）。
+ */
+function _suFactoryCands(game, anchorName) {
+	const base = space_id_of(anchorName)
+	if (base == null) return []
+	return build_candidate_spaces(game, '苏联', 'army', { near: base })
+		.filter(function (sp) { return Number(sp) !== Number(base) })
+}
+
+function _suFactoryImpl(game, side, ctx, choice, anchorName, cardName) {
+	const valid = _suFactoryCands(game, anchorName)
+	if (choice === undefined || choice === null) {
+		if (!valid.length)
+			return { ok: false, desc: '（<' + anchorName + '>相邻地区没有可建设陆军的格）' }
+		return {
+			pending: true, kind: 'space',
+			candidates: valid.map(function (sp) { return { id: sp, name: data.name_of(sp) } }),
+			prompt: '《' + cardName + '》选择建设陆军的相邻地区',
+		}
+	}
+	const sp = Number(choice)
+	if (valid.indexOf(sp) < 0) return { ok: false, desc: '（目标不合法）' }
+	game._armamentBuilding = true
+	let r
+	try {
+		r = build_piece(game, '苏联', 'army', sp)
+	} finally {
+		game._armamentBuilding = false
+	}
+	return {
+		ok: !!(r && r.ok !== false),
+		desc: (r && r.ok !== false)
+			? ('在<' + data.name_of(sp) + '>建设 1 支苏联陆军')
+			: ('（建设失败：' + ((r && r.reason) || '未知') + '）'),
+	}
+}
+
+RESPONSE_EFFECTS['18017'] = {
+	name: '图拉兵工厂',
+	actor: '苏联',
+	trigger: {
+		on: 'play_start',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES) return false
+			if (ctx && ctx.nation && ctx.nation !== '苏联') return false
+			return _suFactoryCands(g, '莫斯科').length > 0
+		},
+	},
+	notes: '出牌阶段开始时：在<莫斯科>相邻地区建设1支陆军',
+}
+
+RESPONSE_EFFECTS['18018'] = {
+	name: '拖拉机厂',
+	actor: '苏联',
+	trigger: {
+		on: 'play_start',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES) return false
+			if (ctx && ctx.nation && ctx.nation !== '苏联') return false
+			return _suFactoryCands(g, '乌克兰').length > 0
+		},
+	},
+	notes: '出牌阶段开始时：在<乌克兰>相邻地区建设1支陆军',
+}
+
+RESPONSE_EFFECTS['18019'] = {
+	name: '乌拉尔工业区',
+	actor: '苏联',
+	trigger: {
+		on: 'play_start',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES) return false
+			if (ctx && ctx.nation && ctx.nation !== '苏联') return false
+			return _suFactoryCands(g, '西伯利亚').length > 0
+		},
+	},
+	notes: '出牌阶段开始时：在<西伯利亚>相邻地区建设1支陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -20799,6 +20882,11 @@ const RESPONSE_EFFECT_IMPL = {
 		game.italy_borrow = { pending: true, nation: '意大利', options: opts, playable: playable, turn: game.turn }
 		return { ok: true, desc: '选择 1 张德国状态卡借用（本回合内由意大利使用）', choice: true }
 	},
+
+	/* 【苏联军备 18017/18018/18019 工厂三连】：在锚点相邻地区建设 1 支苏联陆军 */
+	'18017': (game, side, ctx, choice) => _suFactoryImpl(game, side, ctx, choice, '莫斯科', '图拉兵工厂'),
+	'18018': (game, side, ctx, choice) => _suFactoryImpl(game, side, ctx, choice, '乌克兰', '拖拉机厂'),
+	'18019': (game, side, ctx, choice) => _suFactoryImpl(game, side, ctx, choice, '西伯利亚', '乌拉尔工业区'),
 }
 
 /* ============================================================
