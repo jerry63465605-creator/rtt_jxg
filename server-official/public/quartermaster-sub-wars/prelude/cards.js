@@ -1146,6 +1146,19 @@ const EFFECTS = {
 			effect: [{ op: 'score', n: 3 }],
 		},
 	},
+
+	/* [紧张度+1] 所有敌方国家损耗2张前奏牌。德国可打出前奏手牌中的[秃鹰军团]。 */
+	'11304': {
+		name: '空军军团',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [
+				{ op: 'attrition_prelude', n: 2 },
+				{ op: 'search_deck', deck: 'hand', fromNation: '德国',
+					card: '14906', to: 'play' },
+			],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
