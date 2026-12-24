@@ -1733,6 +1733,19 @@ function attrition_cards(game, nation, n) {
 		lost.push(id)
 		for (const L of logTargets) L.cards.push(id)
 	}
+	/*
+	 * 【前奏军备 18012 自由德国全国委员会】按【德国国家回合】累计德国损耗张数。
+	 * 卡面「本回合」= 1 个国家回合，用 freq_key（game.turn + turn_owner）隔离，
+	 * 跨国家回合 / 整轮凭 key 自然失效，不手动清零（见 rtt-turn-system）。
+	 * 挂在 attrition_cards（全部损耗唯一底层漏斗），覆盖所有损耗来源。
+	 */
+	if (nation === '德国' && lost.length) {
+		const key = freq_key(game)
+		game.ongoing = game.ongoing || {}
+		const byTurn = (game.ongoing.germany_attrition_by_turn =
+			game.ongoing.germany_attrition_by_turn || {})
+		byTurn[key] = (byTurn[key] || 0) + lost.length
+	}
 	return lost
 }
 
@@ -19231,6 +19244,26 @@ RESPONSE_EFFECTS['18020'] = {
 	notes: '若苏联未对德国发起战斗，德国对苏联发起战斗后：在<莫斯科>或相邻地区征召1支陆军',
 }
 
+/*
+ * 【苏联军备 18012】自由德国全国委员会：
+ * 德国的计分阶段开始时：本回合内德国每损耗过1张牌，损耗1张牌。
+ * 本回合 = 德国国家回合（freq_key 隔离）；计数由 attrition_cards 维护；
+ * (A) 口径：第二个「损耗1张牌」仍损耗【德国】牌库。
+ */
+RESPONSE_EFFECTS['18012'] = {
+	name: '自由德国全国委员会',
+	actor: '苏联',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES || !ctx || ctx.nation !== '德国') return false
+			const byTurn = (g.ongoing && g.ongoing.germany_attrition_by_turn) || {}
+			return (byTurn[freq_key(g)] || 0) > 0
+		},
+	},
+	notes: '德国的计分阶段开始时：本回合内德国每损耗过1张牌，损耗1张牌',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21049,6 +21082,20 @@ const RESPONSE_EFFECT_IMPL = {
 			desc: (r && r.ok !== false)
 				? ('在<' + data.name_of(sp) + '>征召 1 支苏联陆军')
 				: ('（征召失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 【苏联军备 18012】自由德国全国委员会：按德国本回合损耗数再损耗德国牌库 */
+	'18012': (game, side, ctx, choice) => {
+		const byTurn = (game.ongoing && game.ongoing.germany_attrition_by_turn) || {}
+		const n = byTurn[freq_key(game)] || 0
+		if (n <= 0) return { ok: false, desc: '（德国本回合未损耗过牌）' }
+		const lost = attrition_passive(game, '德国', n)
+		return {
+			ok: true,
+			desc: '【自由德国全国委员会】德国本回合损耗 ' + n + ' 张，额外损耗 ' +
+				lost.length + ' 张' + (lost.attrition_short
+					? '（牌库不足扣 ' + lost.attrition_short + ' 分）' : ''),
 		}
 	},
 }
