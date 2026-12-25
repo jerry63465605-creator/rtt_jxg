@@ -1239,6 +1239,24 @@ const EFFECTS = {
 			effect: [{ op: 'attrition_formal', n: 3, targets: ['日本'] }],
 		},
 	},
+
+	/* [紧张度+1] 建设1支海军。 */
+	'17202': {
+		name: '两洋海军法案',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'build', type: 'navy', n: 1 }],
+		},
+	},
+
+	/* [紧张度-1] 获得3分。 */
+	'17203': {
+		name: '美国中立法案',
+		seg1: {
+			cost: [{ op: 'tension', delta: -1 }],
+			effect: [{ op: 'score', n: 3 }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
