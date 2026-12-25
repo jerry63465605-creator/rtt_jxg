@@ -1257,6 +1257,24 @@ const EFFECTS = {
 			effect: [{ op: 'score', n: 3 }],
 		},
 	},
+
+	/* 打出1张前奏手牌。[英国弃置1张手牌] 打出前奏牌堆顶的牌。
+	 * 用户裁定字面「若」：英国弃牌 -> 美国才执行 seg2（blocker.invert 反向模式）。 */
+	'17200': {
+		name: '蒂泽德使团',
+		seg1: {
+			effect: [{ op: 'play_prelude_hand', n: 1 }],
+		},
+		seg2: {
+			blocker: {
+				targets: ['英国'],
+				cost: { op: 'discard_hand', n: 1 },
+				label: '若英国弃置 1 张手牌',
+				invert: true,
+			},
+			effect: [{ op: 'play_prelude_top', n: 1 }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }

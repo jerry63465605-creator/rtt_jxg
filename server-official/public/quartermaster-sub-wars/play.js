@@ -747,7 +747,7 @@ function update_prelude_cost_modal() {
 	set_text('prelude_peek_title',
 		isSearch ? '检视牌堆'
 			: (isNested ? '选择要打出的牌'
-				: (isAsk ? '阻止对方效果'
+				: (isAsk ? (pd.invert ? '触发对方效果' : '阻止对方效果')
 					: (isPlace ? (isResp ? '暗置响应卡' : '明置状态卡') : '支付代价'))))
 	const searchToZh = pd.to === 'table_status' ? '明置到桌面'
 		: (pd.to === 'table_response' ? '暗置到桌面'
@@ -755,7 +755,9 @@ function update_prelude_cost_modal() {
 	if (isAsk) {
 		set_text('prelude_peek_name',
 			(pd.label ? pd.label + '：' : '') +
-			'弃置 ' + pd.n + ' 张手牌可阻止，或跳过后效果生效')
+			(pd.invert
+				? ('弃置 ' + pd.n + ' 张手牌可触发对方效果，跳过则不执行')
+				: ('弃置 ' + pd.n + ' 张手牌可阻止，或跳过后效果生效')))
 	} else set_text('prelude_peek_name', isSearch
 		? ('从牌堆中选择 ' + pd.n + ' 张牌' + searchToZh + '（取牌后洗混牌堆）')
 		: (isNested

@@ -1449,6 +1449,14 @@ function askBlocker(game, nation, seg, deps, ctx) {
 		return ((game.hands && game.hands[t]) || []).length >= n
 	})
 	if (!payable.length) {
+		/*
+		 * 标准 blocker：没人付得起 -> 不问，直接结算本段效果。
+		 * invert 反向模式（17200 蒂泽德使团「若英国弃牌则生效」）：没人能弃牌 -> 跳过本段效果。
+		 */
+		if (b.invert) {
+			game.log.push('【前奏】' + (b.label || '触发条件') + '：没有对手付得起，本段不结算')
+			return 'skip'
+		}
 		game.log.push('【前奏】' + (b.label || '阻断条件') + '：没有对手付得起，直接结算')
 		return
 	}
@@ -1458,15 +1466,18 @@ function askBlocker(game, nation, seg, deps, ctx) {
 		kind: 'ask_enemy',
 		nation: nation,            /* 发起方 */
 		answerer: first,           /* 当前回答方 */
-		answerers: payable.slice(),/* 队列：逐个问，任一弃牌即阻止 */
+		answerers: payable.slice(),/* 队列：逐个问；标准=任一弃牌即阻止，invert=任一弃牌即触发 */
 		n: n,
 		seg: seg,                  /* 恢复时重入本段 */
+		invert: !!b.invert,        /* 反向模式：弃牌触发效果（非阻止） */
 		cardId: (deps.__ctx && deps.__ctx.cardId) || null,
 		candidates: ((game.hands && game.hands[first]) || []).slice(),
-		prompt: (b.label || '除非弃牌') + ' —— ' + first + ' 是否弃置 ' + n + ' 张手牌？',
+		prompt: (b.label || (b.invert ? '若弃牌则触发' : '除非弃牌')) +
+			' —— ' + first + ' 是否弃置 ' + n + ' 张手牌？',
 		label: b.label || null,
 	}
-	game.log.push('【前奏】' + (b.label || '阻断条件') + '：等待【' + first + '】决定')
+	game.log.push('【前奏】' + (b.label || (b.invert ? '触发条件' : '阻断条件')) +
+		'：等待【' + first + '】决定')
 	return 'pending'
 }
 
@@ -1621,6 +1632,17 @@ function enemyAnswer(game, current, arg, deps) {
 				;(game.discard[who] = game.discard[who] || []).push(id)
 			}
 		}
+		/*
+		 * 标准 blocker：弃牌 -> 阻止本段（跳过效果）。
+		 * invert 反向模式（17200）：弃牌 -> 触发本段效果（runSegment blockerDone 跳过再问）。
+		 */
+		if (pd.invert) {
+			game.log.push('【前奏】' + who + ' 弃置 ' + pd.n + ' 张手牌，触发了本段效果')
+			P.pending = null
+			const rT = runSegment(game, pd.nation, pd.seg, deps, { blockerDone: true })
+			if (rT === 'pending') return game
+			return afterSegmentEffects(game, deps)
+		}
 		game.log.push('【前奏】' + who + ' 弃置 ' + pd.n + ' 张手牌，阻止了本段效果')
 		P.pending = null
 		return afterSegmentEffects(game, deps)     /* return：本段不结算 */
@@ -1633,16 +1655,22 @@ function enemyAnswer(game, current, arg, deps) {
 		pd.answerers = rest
 		pd.answerer = rest[0]
 		pd.candidates = ((game.hands && game.hands[rest[0]]) || []).slice()
-		pd.prompt = (pd.label || '除非弃牌') + ' —— ' + rest[0] +
+		pd.prompt = (pd.label || (pd.invert ? '若弃牌则触发' : '除非弃牌')) + ' —— ' + rest[0] +
 			' 是否弃置 ' + pd.n + ' 张手牌？'
 		game.log.push('【前奏】继续询问【' + rest[0] + '】')
 		return game                                 /* 仍挂起 */
 	}
 
-	/* 都问完了 -> 执行本段效果 */
+	/* 都问完了：
+	 * 标准 blocker -> 执行本段效果（没人阻止）；
+	 * invert 反向模式 -> 没人弃牌，本段不执行。 */
 	const seg = pd.seg
 	const nation = pd.nation
 	P.pending = null
+	if (pd.invert) {
+		game.log.push('【前奏】无人弃牌，本段效果不执行')
+		return afterSegmentEffects(game, deps)
+	}
 	const r = runSegment(game, nation, seg, deps, { blockerDone: true })
 	if (r === 'pending') return game
 	return afterSegmentEffects(game, deps)          /* continue */
@@ -2236,6 +2264,7 @@ function runSegment(game, nation, seg, deps, ctx) {
 	if (seg.blocker && !(ctx && ctx.blockerDone)) {
 		const rB = askBlocker(game, nation, seg, deps, ctx)
 		if (rB === 'pending') return 'pending'
+		if (rB === 'skip') return 'skip'
 		/* undefined -> 没人付得起，不问，直接继续执行效果 */
 	}
 

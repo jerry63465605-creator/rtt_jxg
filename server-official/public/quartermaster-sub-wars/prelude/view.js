@@ -192,6 +192,7 @@ function buildView(game, nation, deps) {
 					asker: pd.nation,
 					answerer: who,
 					n: pd.n || 1,
+					invert: !!pd.invert,
 					label: pd.label || '',
 					prompt: pd.prompt || '',
 					isAnswerer: iAmAnswerer,
