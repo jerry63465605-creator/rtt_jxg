@@ -33105,6 +33105,12 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 		 * 不加这一行的话 debug_prelude_only 永远下不去 —— 客户端点了没反应。
 		 */
 		acts.debug_prelude_only = 1
+		/* 17555 大萧条的余波（开局自带桌面状态）：美国结束中立后前奏期即可点奖励按钮
+		 * 与正式期 :33797 同款条件；放在 myTurn 块外，因这是一次性机会而非当前行动国动作。 */
+		if (game.us_depression_offer && faction_of_nation('美国') === side &&
+			table_has(game, '美国', 17555)) {
+			acts.us_depression_use = 1
+		}
 		game.block_reason = P.ended
 			? 'prelude: 前奏已结束'
 			: (askEnemy
@@ -40046,6 +40052,10 @@ function do_action(state, current, action, arg) {
 			/* 11305《罗马梦》按部队数计分：count_pieces（region_spaces 的 opt.side 走 get_connections） */
 			countPieces: function (g, opt) {
 				return count_pieces(g, opt)
+			},
+			/* 17201 隔离演说：美国立刻结束中立（复用正式唯一权威 end_neutral，不 defer） */
+			endNeutral: function (g, nation, reason) {
+				return end_neutral(g, nation, reason)
 			},
 			/* 地区组展开：<中国> -> [中国西部, 中国东北, 中国东部] */
 			spaceIdsExpand: function (names) {

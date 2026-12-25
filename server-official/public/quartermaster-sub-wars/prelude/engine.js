@@ -513,6 +513,15 @@ function applyEffect(game, nation, eff, deps) {
 		return
 	}
 
+	if (eff.op === 'end_neutrality') {
+		/* 立刻结束中立（17201 隔离演说）：复用正式唯一权威 end_neutral（不 defer），
+		 * 触发 17555 大萧条的余波等正式结束中立效果，并自然延续到正式局。 */
+		const who = eff.nation || nation
+		if (deps.endNeutral) deps.endNeutral(game, who, eff.reason || '隔离演说')
+		else game.log.push('【前奏】缺少原子：endNeutral')
+		return
+	}
+
 	if (eff.op === 'score_per_unit') {
 		/* 按地区内部队数计分（11305 罗马梦：<地中海>或阵营相邻每有1支意大利部队得1分） */
 		const center = deps.spaceIdOf ? deps.spaceIdOf(eff.space) : null

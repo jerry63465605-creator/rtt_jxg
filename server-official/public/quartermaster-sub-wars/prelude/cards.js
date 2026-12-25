@@ -1275,6 +1275,26 @@ const EFFECTS = {
 			effect: [{ op: 'play_prelude_top', n: 1 }],
 		},
 	},
+
+	/* [紧张度+1] 所有敌方国家损耗1张前奏牌。获得1分。[除非任一敌方国家弃置1张手牌] 美国结束中立。 */
+	'17201': {
+		name: '隔离演说',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [
+				{ op: 'attrition_prelude', n: 1 },
+				{ op: 'score', n: 1 },
+			],
+		},
+		seg2: {
+			blocker: {
+				enemies: true,
+				cost: { op: 'discard_hand', n: 1 },
+				label: '除非任一敌方国家弃置 1 张手牌',
+			},
+			effect: [{ op: 'end_neutrality', nation: '美国', reason: '隔离演说' }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
