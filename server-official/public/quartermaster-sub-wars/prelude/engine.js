@@ -513,6 +513,27 @@ function applyEffect(game, nation, eff, deps) {
 		return
 	}
 
+	if (eff.op === 'score_per_unit') {
+		/* 按地区内部队数计分（11305 罗马梦：<地中海>或阵营相邻每有1支意大利部队得1分） */
+		const center = deps.spaceIdOf ? deps.spaceIdOf(eff.space) : null
+		if (center == null) { game.log.push('【前奏】无法解析地区：' + eff.space); return }
+		const who = eff.nation || nation
+		const opt = { nation: who }
+		if (eff.side) {
+			/* 阵营相邻：region_spaces 的 opt.side 分支走 get_connections（铁律2） */
+			opt.space = center
+			opt.side = deps.factionOf ? deps.factionOf(who) : null
+		} else {
+			opt.spaces = [center]
+		}
+		const cnt = deps.countPieces ? deps.countPieces(game, opt) : 0
+		const pts = cnt * (eff.n != null ? eff.n : 1)
+		if (pts && deps.atoms && deps.atoms.addScore) deps.atoms.addScore(game, nation, pts)
+		game.log.push('【前奏】<' + eff.space + '>' + (eff.side ? '及阵营相邻' : '') +
+			' 有 ' + cnt + ' 支' + who + '部队，' + nation + ' 获得 ' + pts + ' 分')
+		return
+	}
+
 	if (eff.op === 'deploy_air' || eff.op === 'recruit' || eff.op === 'build') {
 		/*
 		 * 空军是独立通道：候选走 can_deploy_air（载体 + 槽位），**不能**用 can_build_at。

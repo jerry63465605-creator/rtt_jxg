@@ -39853,6 +39853,10 @@ function do_action(state, current, action, arg) {
 			hasPieces: function (g, opt) {
 				return has_pieces(g, opt)
 			},
+			/* 11305《罗马梦》按部队数计分：count_pieces（region_spaces 的 opt.side 走 get_connections） */
+			countPieces: function (g, opt) {
+				return count_pieces(g, opt)
+			},
 			/* 地区组展开：<中国> -> [中国西部, 中国东北, 中国东部] */
 			spaceIdsExpand: function (names) {
 				return space_ids_expand(names)

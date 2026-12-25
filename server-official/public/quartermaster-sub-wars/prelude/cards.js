@@ -1159,6 +1159,20 @@ const EFFECTS = {
 			],
 		},
 	},
+
+	/* <地中海>或相邻地区每有1支意大利部队，获得1分。[紧张度+1] 获得3分。
+	 * 相邻 = 阵营相邻（score_per_unit side:true -> region_spaces opt.side -> get_connections）。 */
+	'11305': {
+		name: '罗马梦',
+		seg1: {
+			effect: [{ op: 'score_per_unit', space: '地中海', side: true,
+					nation: '意大利', n: 1 }],
+		},
+		seg2: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'score', n: 3 }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
