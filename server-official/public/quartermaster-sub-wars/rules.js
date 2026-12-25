@@ -19419,6 +19419,25 @@ RESPONSE_EFFECTS['11317'] = {
 	notes: '计分阶段开始时：在<非洲东部>建设1支陆军',
 }
 
+/* 【意大利军备 11312】布雷舰：敌方国家在<地中海>建设海军后：消灭该海军。
+ * 照抄 18318 越南独立同盟会（build→消灭），仅换 on:'build'、navy、地中海、意大利。 */
+RESPONSE_EFFECTS['11312'] = {
+	name: '布雷舰',
+	actor: '意大利',
+	trigger: {
+		on: 'build',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS || !ctx) return false
+			if (ctx.type !== 'navy') return false
+			const sea = space_id_of('地中海')
+			if (sea == null || ctx.space == null) return false
+			if (Number(ctx.space) !== Number(sea)) return false
+			return faction_of_nation(ctx.nation) !== AXIS
+		},
+	},
+	notes: '敌方国家在<地中海>建设海军后：消灭该海军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21369,6 +21388,23 @@ const RESPONSE_EFFECT_IMPL = {
 	'11313': (game, side, ctx) => _itFixedUnitImpl(game, '非洲北部', 'army', 'recruit', '第四海岸'),
 	'11314': (game, side, ctx) => _itFixedUnitImpl(game, '意大利', 'army', 'build', '黑衫军'),
 	'11317': (game, side, ctx) => _itFixedUnitImpl(game, '非洲东部', 'army', 'build', '皇家殖民地部队'),
+
+	/* 【意大利军备 11312】布雷舰：消灭敌方在<地中海>刚建设的海军（照 18318） */
+	'11312': (game, side, ctx) => {
+		const sea = space_id_of('地中海')
+		if (sea == null) return { ok: false, desc: '（找不到<地中海>）' }
+		const pid = (ctx && ctx.piece_id) ? ctx.piece_id : null
+		if (!pid || game.location[pid] == null)
+			return { ok: false, desc: '（目标海军已不在场）' }
+		const vName = piece_candidate_label(game, pid)
+		const r = eliminate_piece(game, '意大利', Number(sea), pid, { type: 'navy' })
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('在<地中海>消灭 ' + vName)
+				: ('（消灭失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
 }
 
 /* 意大利军备 IT-A1：固定地区 build/recruit 1 支的共用实现（照 14917 / 18414） */
