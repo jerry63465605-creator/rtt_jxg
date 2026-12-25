@@ -19456,6 +19456,21 @@ RESPONSE_EFFECTS['11315'] = {
 	notes: '计分阶段开始时：在<巴尔干>消灭1支敌方国家陆军',
 }
 
+/* 【意大利军备 11316】伊拉克独立运动：计分阶段开始时，若<中东>没有敌方国家陆军：英国损耗4张牌。
+ * 照抄 14916 佩内明德（条件+attrition_passive），条件改 <中东>无敌方陆军、损耗 4 张、不加分。 */
+RESPONSE_EFFECTS['11316'] = {
+	name: '伊拉克独立运动',
+	actor: '意大利',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (!ctx || ctx.nation !== '意大利' || side !== AXIS) return false
+			return !has_pieces(g, { space: '中东', enemyOf: '意大利', types: ['army'] })
+		},
+	},
+	notes: '计分阶段开始时，若<中东>没有敌方国家陆军：英国损耗4张牌',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21440,6 +21455,15 @@ const RESPONSE_EFFECT_IMPL = {
 			desc: (r && r.ok !== false)
 				? ('在<巴尔干>消灭 ' + vName)
 				: ('（消灭失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 【意大利军备 11316】伊拉克独立运动：英国损耗 4 张牌（照 14916，不加分） */
+	'11316': (game, side, ctx) => {
+		const lost = attrition_passive(game, '英国', 4)
+		return {
+			ok: true,
+			desc: '英国损耗 ' + ((lost && lost.length) || 0) + ' 张牌',
 		}
 	},
 }
