@@ -1173,6 +1173,21 @@ const EFFECTS = {
 			effect: [{ op: 'score', n: 3 }],
 		},
 	},
+
+	/* [紧张度+1] 获得1分。检视前奏牌堆，选择并打出其中的[空军军团]或[西班牙志愿军]。
+	 * 检索置顶 + play_prelude_top：完整结算目标卡 seg1+seg2（含 11307 的 seg2 惩罚），
+	 * 不动 to:'play'（只 seg1 的代打语义保持不变）。 */
+	'11309': {
+		name: '西班牙政变',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [
+				{ op: 'score', n: 1 },
+				{ op: 'search_deck', deck: 'prelude', cards: ['11304', '11307'], to: 'top' },
+				{ op: 'play_prelude_top' },
+			],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
