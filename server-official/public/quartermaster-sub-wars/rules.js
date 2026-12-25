@@ -19358,6 +19358,67 @@ RESPONSE_EFFECTS['18016'] = {
 	notes: '空军阶段开始时：部署或调度1支空军，发起1次夺取制空权',
 }
 
+/*
+ * 【意大利军备 IT-A1】计分阶段开始时：固定地区 build/recruit 1 支（无 choice）。
+ * 四张仅换地区/兵种/动作；filter 预检 can_build_at / can_recruit_at，避免不可建时白付弃牌代价。
+ * 照抄 14917 斯洛伐克军事化（scoring）与 18421 增援太平洋诸岛（预检）。
+ */
+RESPONSE_EFFECTS['11311'] = {
+	name: '维托里奥·维内托',
+	actor: '意大利',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS || !ctx || ctx.nation !== '意大利') return false
+			const sp = data.id_of('地中海')
+			return sp != null && can_build_at(g, '意大利', sp, 'navy').ok
+		},
+	},
+	notes: '计分阶段开始时：在<地中海>建设1支海军',
+}
+
+RESPONSE_EFFECTS['11313'] = {
+	name: '第四海岸',
+	actor: '意大利',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS || !ctx || ctx.nation !== '意大利') return false
+			const sp = data.id_of('非洲北部')
+			return sp != null && can_recruit_at(g, '意大利', sp, 'army').ok
+		},
+	},
+	notes: '计分阶段开始时：在<非洲北部>征召1支陆军',
+}
+
+RESPONSE_EFFECTS['11314'] = {
+	name: '黑衫军',
+	actor: '意大利',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS || !ctx || ctx.nation !== '意大利') return false
+			const sp = data.id_of('意大利')
+			return sp != null && can_build_at(g, '意大利', sp, 'army').ok
+		},
+	},
+	notes: '计分阶段开始时：在<意大利>建设1支陆军',
+}
+
+RESPONSE_EFFECTS['11317'] = {
+	name: '皇家殖民地部队',
+	actor: '意大利',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS || !ctx || ctx.nation !== '意大利') return false
+			const sp = data.id_of('非洲东部')
+			return sp != null && can_build_at(g, '意大利', sp, 'army').ok
+		},
+	},
+	notes: '计分阶段开始时：在<非洲东部>建设1支陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21299,6 +21360,38 @@ const RESPONSE_EFFECT_IMPL = {
 			prompt: '《米格设计局》：部署或调度 1 支空军',
 		}
 	},
+
+	/*
+	 * 【意大利军备 IT-A1】固定地区 build/recruit 1 支（无 choice）。
+	 * build 型用 _armamentBuilding try/finally 防 build 自触发无限递归（同 18414）。
+	 */
+	'11311': (game, side, ctx) => _itFixedUnitImpl(game, '地中海', 'navy', 'build', '维托里奥·维内托'),
+	'11313': (game, side, ctx) => _itFixedUnitImpl(game, '非洲北部', 'army', 'recruit', '第四海岸'),
+	'11314': (game, side, ctx) => _itFixedUnitImpl(game, '意大利', 'army', 'build', '黑衫军'),
+	'11317': (game, side, ctx) => _itFixedUnitImpl(game, '非洲东部', 'army', 'build', '皇家殖民地部队'),
+}
+
+/* 意大利军备 IT-A1：固定地区 build/recruit 1 支的共用实现（照 14917 / 18414） */
+function _itFixedUnitImpl(game, spaceName, type, op, cardName) {
+	const sp = data.id_of(spaceName)
+	if (sp == null) return { ok: false, desc: '（<' + spaceName + '>地区解析失败）' }
+	const nat = '意大利'
+	const verb = op === 'recruit' ? '征召' : '建设'
+	let r = null
+	if (op === 'recruit') {
+		r = recruit_piece(game, nat, type, sp)
+	} else {
+		game._armamentBuilding = true
+		try { r = build_piece(game, nat, type, sp) }
+		finally { game._armamentBuilding = false }
+	}
+	const typeZh = type === 'navy' ? '海军' : (type === 'air' ? '空军' : '陆军')
+	return {
+		ok: !!(r && r.ok !== false),
+		desc: (r && r.ok !== false)
+			? ('<' + spaceName + '>' + verb + ' 1 支' + nat + typeZh + '（《' + cardName + '》）')
+			: ('（' + verb + '失败：' + ((r && r.reason) || '未知') + '）'),
+	}
 }
 
 /* ============================================================
