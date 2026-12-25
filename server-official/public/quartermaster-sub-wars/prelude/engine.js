@@ -1205,6 +1205,22 @@ function applyEffect(game, nation, eff, deps) {
 		return
 	}
 
+	/* 损耗【正式牌】（17210 武汉会战「日本损耗3张牌」，与「前奏牌」刻意区分）。
+	 * 复用正式版 attrition_passive（deps.atoms.attrition），牌库不足按其既有口径扣分。 */
+	if (eff.op === 'attrition_formal') {
+		const scope = (Array.isArray(eff.targets) && eff.targets.length) ? eff.targets.slice() : []
+		const times = eff.n || 1
+		for (const e of scope) {
+			if (!deps.atoms || !deps.atoms.attrition) {
+				game.log.push('【前奏】缺少原子：attrition')
+				continue
+			}
+			const lost = deps.atoms.attrition(game, e, times)
+			game.log.push('【前奏】' + e + ' 损耗 ' + ((lost && lost.length) || 0) + ' 张牌')
+		}
+		return
+	}
+
 
 	if (eff.op === 'add_card_to_deck') {
 		/*

@@ -1188,6 +1188,57 @@ const EFFECTS = {
 			],
 		},
 	},
+
+	/* [紧张度+1] 日本损耗3张前奏牌。[除非日本弃置1张手牌] 紧张度+2。 */
+	'17208': {
+		name: '南京保卫战',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'attrition_prelude', n: 3, targets: ['日本'] }],
+		},
+		seg2: {
+			blocker: {
+				targets: ['日本'],
+				cost: { op: 'discard_hand', n: 1 },
+				label: '除非日本弃置 1 张手牌',
+			},
+			effect: [{ op: 'tension', delta: 2 }],
+		},
+	},
+
+	/* [紧张度+1] 日本损耗3张前奏牌。[除非日本弃置1张手牌] 日本损耗3张前奏牌。 */
+	'17209': {
+		name: '淞沪会战',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'attrition_prelude', n: 3, targets: ['日本'] }],
+		},
+		seg2: {
+			blocker: {
+				targets: ['日本'],
+				cost: { op: 'discard_hand', n: 1 },
+				label: '除非日本弃置 1 张手牌',
+			},
+			effect: [{ op: 'attrition_prelude', n: 3, targets: ['日本'] }],
+		},
+	},
+
+	/* [紧张度+1] 日本损耗3张前奏牌。[除非日本弃置1张手牌] 日本损耗3张牌（正式牌）。 */
+	'17210': {
+		name: '武汉会战',
+		seg1: {
+			cost: [{ op: 'tension', delta: 1 }],
+			effect: [{ op: 'attrition_prelude', n: 3, targets: ['日本'] }],
+		},
+		seg2: {
+			blocker: {
+				targets: ['日本'],
+				cost: { op: 'discard_hand', n: 1 },
+				label: '除非日本弃置 1 张手牌',
+			},
+			effect: [{ op: 'attrition_formal', n: 3, targets: ['日本'] }],
+		},
+	},
 }
 
 module.exports = { EFFECTS }
