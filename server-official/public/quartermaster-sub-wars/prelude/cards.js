@@ -1184,7 +1184,7 @@ const EFFECTS = {
 			effect: [
 				{ op: 'score', n: 1 },
 				{ op: 'search_deck', deck: 'prelude', cards: ['11304', '11307'], to: 'top' },
-				{ op: 'play_prelude_top' },
+				{ op: 'play_prelude_top', cards: ['11304', '11307'] },
 			],
 		},
 	},

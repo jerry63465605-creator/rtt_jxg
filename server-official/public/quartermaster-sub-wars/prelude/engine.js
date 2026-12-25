@@ -1116,6 +1116,14 @@ function applyEffect(game, nation, eff, deps) {
 				return
 			}
 		}
+		/* cards 白名单（11309 西班牙政变）：牌堆顶面 id 不在白名单则不打，避免误打无关顶牌 */
+		if (eff.cards) {
+			const topFace = String(deck[0]).split('#')[0]
+			if (eff.cards.map(String).indexOf(topFace) < 0) {
+				game.log.push('【前奏】前奏牌堆顶不是可打出的目标牌，跳过')
+				return
+			}
+		}
 		/* 只有真的入栈（等子牌结算）才算挂起；未实装/牌堆空 -> 继续本段 */
 		const rTop = nestPlayTop(game, nation, deps)
 		return rTop === 'pending' ? 'pending' : undefined

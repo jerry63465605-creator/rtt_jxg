@@ -47,7 +47,9 @@ ln('=== 0) 结构与进牌堆 ===')
 	ok(eff[0].op === 'score' && eff[0].n === 1, 'seg1 得 1 分')
 	ok(eff[1].op === 'search_deck' && eff[1].deck === 'prelude' && eff[1].to === 'top' &&
 		JSON.stringify(eff[1].cards) === JSON.stringify(['11304', '11307']), 'seg1 检索白名单置顶')
-	ok(eff[2].op === 'play_prelude_top', 'seg1 打出牌堆顶')
+	ok(eff[2].op === 'play_prelude_top' &&
+		JSON.stringify(eff[2].cards) === JSON.stringify(['11304', '11307']),
+		'seg1 打出牌堆顶（限 11304/11307 白名单）')
 }
 
 ln('')
@@ -94,12 +96,15 @@ ln('=== 3) 选 11304（单段）-> 置顶 + 打顶完整结算 ===')
 }
 
 ln('')
-ln('=== 4) 牌堆无目标卡 -> 不挂起、不报错、不卡死（边界：此时 play_prelude_top 仍会打顶牌）===')
+ln('=== 4) 牌堆无目标卡 -> 不挂起、不误打无关顶牌（play_prelude_top cards 白名单）===')
 {
 	let g = fresh(['15200', '18000'])
 	g = rules.action(g, 'Axis', 'prelude_play_hand', { card: '11309' })
 	ok(!g.prelude.pending, '无 search_deck 挂起')
 	ok(g.prelude.resolving && g.prelude.resolving.stage === 'settled', '直接 settled，不卡死')
+	ok(playedHas(g, IT, '11309') && !playedHas(g, IT, '15200'), '【核心】未误打无关顶牌 15200')
+	const logs = g.log.filter(x => String(x).indexOf('【前奏】') === 0)
+	ok(logs.some(x => x.indexOf('前奏牌堆顶不是可打出的目标牌') >= 0), '日志：顶牌不在白名单，跳过打出')
 }
 
 console.log('')

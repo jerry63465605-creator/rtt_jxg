@@ -17,7 +17,7 @@ EFFECTS['__test_top'] = {
 	seg1: {
 		effect: [
 			{ op: 'search_deck', deck: 'prelude', cards: ['11304', '11307'], to: 'top' },
-			{ op: 'play_prelude_top' },
+			{ op: 'play_prelude_top', cards: ['11304', '11307'] },
 		],
 	},
 }
@@ -97,15 +97,17 @@ ln('=== 2) 选 11304（单段）-> 置顶 + 打顶直接 settled ===')
 }
 
 ln('')
-ln('=== 3) 牌堆无目标卡 -> 跳过不报错 ===')
+ln('=== 3) 牌堆无目标卡 -> 跳过不报错、不误打无关顶牌（play_prelude_top cards 白名单）===')
 {
 	let g = fresh()
 	g.prelude.decks[IT] = ['15200', '18000']
 	g = rules.action(g, 'Axis', 'prelude_play_hand', { card: '__test_top' })
 	ok(!g.prelude.pending, '无 search_deck 挂起')
 	ok(g.prelude.resolving && g.prelude.resolving.stage === 'settled', '直接 settled')
+	ok(!playedHas(g, IT, '15200'), '【核心】未误打无关顶牌 15200')
 	const logs = g.log.filter(x => String(x).indexOf('【前奏】') === 0)
-	ok(logs.some(x => x.indexOf('没有符合条件的牌') >= 0), '日志记录跳过')
+	ok(logs.some(x => x.indexOf('没有符合条件的牌') >= 0), '日志记录 search_deck 跳过')
+	ok(logs.some(x => x.indexOf('前奏牌堆顶不是可打出的目标牌') >= 0), '日志记录 play_prelude_top 跳过')
 }
 
 console.log('')

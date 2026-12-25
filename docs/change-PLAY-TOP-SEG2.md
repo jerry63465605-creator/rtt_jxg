@@ -32,13 +32,14 @@
    ```
    `toZh` 日志补 `to === 'top' ? '置顶'`。
 2. `searchPick` 的 `toMode` 分支新增 `to:'top'`：把选中牌 `deck.unshift(String(id))` 放回 `P.decks[deckNation]` 顶（上方 `deck.splice(i,1)` 已移除该牌），供紧随的 `play_prelude_top` 打出。
+3. `play_prelude_top` 新增 `cards` 白名单过滤（与 `type` 并存、与 `search_deck` 的 `cards` 同构）：顶面 id 不在白名单即「跳过」，不掘牌堆；避免 11309 牌堆无目标卡时误打无关顶牌（用户裁定选 1 补修）。
 
 复用链路：`searchPick` 选完牌 `P.pending=null; drainEffects` 继续跑同段剩余 effect → `play_prelude_top` → `nestPlayTop`（`hasSeg2: !!def.seg2`）完整结算两段并记 `P.played[nation]`。
 
-## 3. 真实测试（`tools/_test_play_top_seg2.js`，15 PASS / 0 FAIL）
+## 3. 真实测试（`tools/_test_play_top_seg2.js`，17 PASS / 0 FAIL）
 
-测试进程内临时往 `EFFECTS` 注入 `__test_top`（不改产品 `cards.js`）：`seg1: [search_deck deck:'prelude' cards:['11304','11307'] to:'top', play_prelude_top]`。
-断言：候选仅 11304/11307（`cards` 白名单）、日志「置顶」、选 11307 停在 `seg1_done` 且经 `end_seg1`→choice 结算 seg2（苏联再损耗3张）、选 11304 单段直接 settled、牌堆无目标卡跳过不报错。
+测试进程内临时往 `EFFECTS` 注入 `__test_top`（不改产品 `cards.js`）：`seg1: [search_deck deck:'prelude' cards:['11304','11307'] to:'top', play_prelude_top cards:['11304','11307']]`。
+断言：候选仅 11304/11307（`cards` 白名单）、日志「置顶」、选 11307 停在 `seg1_done` 且经 `end_seg1`→choice 结算 seg2（苏联再损耗3张）、选 11304 单段直接 settled、牌堆无目标卡跳过不报错且不误打无关顶牌 15200。
 
 ## 4. 回归
 
