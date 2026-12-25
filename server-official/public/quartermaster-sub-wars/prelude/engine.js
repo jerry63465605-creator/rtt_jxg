@@ -1049,7 +1049,8 @@ function applyEffect(game, nation, eff, deps) {
 		 * 只限制"能选哪张"（客户端确认按钮 + 服务端二次校验）。
 		 */
 		const wantType = eff.type || null
-		const wantCard = eff.card ? String(eff.card) : null
+		/* cards 白名单数组（11309 选打[空军军团]/[西班牙志愿军]）；兼容原单卡 card 参数 */
+		const wantCards = eff.cards ? eff.cards.map(String) : (eff.card ? [String(eff.card)] : null)
 		const pickType = eff.pickType || null
 		/*
 		 * topN：只看牌堆顶 N 张。
@@ -1059,8 +1060,8 @@ function applyEffect(game, nation, eff, deps) {
 		const pool = eff.topN ? deck.slice(0, eff.topN) : deck
 		const cands = pool.filter(function (id) {
 			const face = String(id).split('#')[0]
-			/* card 参数：按【面 id】精确匹配（14902 add_card_to_deck card:'高速公路' 同款口径） */
-			if (wantCard && face !== wantCard) return false
+			/* 按【面 id】精确匹配（14902 add_card_to_deck card:'高速公路' 同款口径） */
+			if (wantCards && wantCards.indexOf(face) < 0) return false
 			const c = deps.cardById ? deps.cardById(face) : null
 			return c && (!wantType || c.type === wantType)
 		})
@@ -1090,7 +1091,8 @@ function applyEffect(game, nation, eff, deps) {
 			cardId: (deps.__ctx && deps.__ctx.cardId) || null,
 		}
 		const toZh = to === 'table_status' ? '明置'
-			: (to === 'table_response' ? '暗置' : '入手')
+			: (to === 'table_response' ? '暗置'
+			: (to === 'top' ? '置顶' : '入手'))
 		game.log.push('【前奏】检视' + (eff.fromPeek ? '余下牌' :
 			(fromPrelude ? '前奏牌堆' : '牌堆') + (eff.topN ? '顶 ' + eff.topN + ' 张' : '')) +
 			'（' + finalCands.length + ' 张符合条件），选择 ' + (eff.n || 1) + ' 张' + toZh)
@@ -1820,6 +1822,11 @@ function searchPick(game, current, arg, deps) {
 			}
 			markSeg1Done(game, deps)
 		}
+	} else if (toMode === 'top') {
+		/* 检索到的牌放回前奏牌堆顶，供紧随的 play_prelude_top 打出（11309 西班牙政变）。
+		 * 上方 deck.splice(i,1) 已把该牌移出，这里 unshift 回顶；deck 即 P.decks[deckNation] 引用。 */
+		deck.unshift(String(id))
+		game.log.push('【前奏】' + deckNation + ' 将《' + cname + '》置于前奏牌堆顶')
 	} else {
 		;(game.hands[pd.nation] = game.hands[pd.nation] || []).push(id)
 		game.log.push('【前奏】' + pd.nation + ' 从牌堆取得《' + cname + '》')
