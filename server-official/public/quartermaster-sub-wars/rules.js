@@ -19438,6 +19438,24 @@ RESPONSE_EFFECTS['11312'] = {
 	notes: '敌方国家在<地中海>建设海军后：消灭该海军',
 }
 
+/* 【意大利军备 11315】罗马尼亚军团国：计分阶段开始时：在<巴尔干>消灭1支敌方国家陆军。
+ * 照抄 18314 我们决不投降，仅换意大利/巴尔干/AXIS。 */
+RESPONSE_EFFECTS['11315'] = {
+	name: '罗马尼亚军团国',
+	actor: '意大利',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== AXIS) return false
+			if (ctx && ctx.nation && ctx.nation !== '意大利') return false
+			const sp = data.id_of('巴尔干')
+			if (sp == null) return false
+			return eliminate_candidates(g, '意大利', sp, 'army').length > 0
+		},
+	},
+	notes: '计分阶段开始时：在<巴尔干>消灭1支敌方国家陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21402,6 +21420,25 @@ const RESPONSE_EFFECT_IMPL = {
 			ok: !!(r && r.ok !== false),
 			desc: (r && r.ok !== false)
 				? ('在<地中海>消灭 ' + vName)
+				: ('（消灭失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 【意大利军备 11315】罗马尼亚军团国：在<巴尔干>消灭 1 支敌方陆军（照 18314） */
+	'11315': (game, side, ctx, choice) => {
+		const sp = data.id_of('巴尔干')
+		if (sp == null) return { ok: false, desc: '（找不到<巴尔干>）' }
+		const cands = eliminate_candidates(game, '意大利', sp, 'army')
+		if (!cands.length) return { ok: false, desc: '（<巴尔干>没有敌方陆军）' }
+		/* 每国每格限 1 支陆军；多国联军同格时按 choice 取，否则取第一支 */
+		const victim = (choice != null && cands.map(String).indexOf(String(choice)) >= 0)
+			? choice : cands[0]
+		const vName = piece_candidate_label(game, victim)
+		const r = eliminate_piece(game, '意大利', sp, victim, { type: 'army' })
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('在<巴尔干>消灭 ' + vName)
 				: ('（消灭失败：' + ((r && r.reason) || '') + '）'),
 		}
 	},
