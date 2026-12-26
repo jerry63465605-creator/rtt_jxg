@@ -40016,6 +40016,8 @@ function do_action(state, current, action, arg) {
 			onFormalStart: function (g) { grant_ger_boosters(g) },
 			/* 效果 DSL 用：复用正式版原子操作（不另写前奏版） */
 			cards: prelude.EFFECTS,
+			/* 前奏牌标签载体（US-P5a 引入，如 [大萧条]） */
+			tags: prelude.TAGS,
 			spaceIdOf: space_id_of,
 			/* 候选地区：与正式局同源 —— 建设与征召是【两个原子】，不能混用 */
 			buildCandidates: function (g, nation, type) {

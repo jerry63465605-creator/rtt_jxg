@@ -17,6 +17,13 @@
  * 逐张录入，不做批量生成。
  */
 
+/* 前奏牌标签载体（US-P5a 引入，US-P5b/c/d 复用）。
+ * 类似 ECON 的 tag 字段；[大萧条] 成员为 3 张 [持续][大萧条] 前奏卡。
+ * 与正式局 17555「大萧条的余波」刻意区分，不复用。 */
+const TAGS = {
+	'大萧条': ['17204', '17205', '17207'],
+}
+
 const EFFECTS = {
 	/* ---- L1 简单档 ---- */
 
@@ -1297,4 +1304,23 @@ const EFFECTS = {
 	},
 }
 
-module.exports = { EFFECTS }
+/* 17206 炉边谈话（US-P5a）：打出1张[大萧条]。获得1分。[弃置1张手牌] 检视前奏牌堆，选择并打出1张[大萧条]。
+ * score 提前到嵌套打出之前（同 11309 先例）；seg2 两处 op 都带 tag 守卫，防牌堆无[大萧条]时误打顶牌。 */
+EFFECTS['17206'] = {
+	name: '炉边谈话',
+	seg1: {
+		effect: [
+			{ op: 'score', n: 1 },
+			{ op: 'play_prelude_hand', tag: '大萧条', n: 1, typeZh: '[大萧条]' },
+		],
+	},
+	seg2: {
+		cost: [{ op: 'discard_hand', n: 1 }],
+		effect: [
+			{ op: 'search_deck', deck: 'prelude', tag: '大萧条', to: 'top' },
+			{ op: 'play_prelude_top', tag: '大萧条' },
+		],
+	},
+}
+
+module.exports = { EFFECTS, TAGS }

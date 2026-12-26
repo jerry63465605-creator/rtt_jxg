@@ -1071,6 +1071,8 @@ function applyEffect(game, nation, eff, deps) {
 			const face = String(id).split('#')[0]
 			/* 按【面 id】精确匹配（14902 add_card_to_deck card:'高速公路' 同款口径） */
 			if (wantCards && wantCards.indexOf(face) < 0) return false
+			/* [大萧条] 等标签过滤（US-P5a 引入，17206 炉边谈话） */
+			if (eff.tag && !isCardTagged(id, eff.tag, deps)) return false
 			const c = deps.cardById ? deps.cardById(face) : null
 			return c && (!wantType || c.type === wantType)
 		})
@@ -1133,6 +1135,11 @@ function applyEffect(game, nation, eff, deps) {
 				return
 			}
 		}
+		/* 标签守卫（17206 炉边谈话）：顶牌不带指定标签则不打（search_deck 落空时防误打顶牌） */
+		if (eff.tag && !isCardTagged(String(deck[0]).split('#')[0], eff.tag, deps)) {
+			game.log.push('【前奏】前奏牌堆顶不是' + (eff.typeZh || eff.tag) + '，跳过')
+			return
+		}
 		/* 只有真的入栈（等子牌结算）才算挂起；未实装/牌堆空 -> 继续本段 */
 		const rTop = nestPlayTop(game, nation, deps)
 		return rTop === 'pending' ? 'pending' : undefined
@@ -1148,7 +1155,10 @@ function applyEffect(game, nation, eff, deps) {
 		if (eff.type) {
 			hand = allHand.filter(function (id) { return isCardTypeOf(id, eff.type, deps) })
 		}
-		const typeZh = eff.typeZh || eff.type
+		if (eff.tag) {
+			hand = hand.filter(function (id) { return isCardTagged(id, eff.tag, deps) })
+		}
+		const typeZh = eff.typeZh || eff.tag || eff.type
 		const need = (eff.n === 'all') ? hand.length : (eff.n || 1)
 		if (!allHand.length) {
 			game.log.push('【前奏】前奏手牌为空，跳过「打出手牌」')
@@ -1382,6 +1392,13 @@ function isCardTypeOf(cardId, wantType, deps) {
 	const face = String(cardId).split('#')[0]
 	const c = deps.cardById ? deps.cardById(face) : null
 	return !!(c && c.type === wantType)
+}
+
+/* 标签识别（前奏牌标签载体，如 [大萧条]）：按面 id 匹配 deps.tags[tag] */
+function isCardTagged(cardId, tag, deps) {
+	const face = String(cardId).split('#')[0]
+	const list = (deps.tags && deps.tags[tag]) || []
+	return list.map(String).indexOf(face) >= 0
 }
 
 /* 这张牌是不是"打出即暗置"的类型（目前只有军备卡） */
@@ -2459,13 +2476,24 @@ function payCards(game, current, arg, deps) {
 	 * 先清 pending，**再**执行剩余效果 —— 效果本身可能设置新的挂起
 	 * （检视牌堆 / 嵌套打牌）。顺序颠倒会把刚设的挂起清掉。
 	 */
-	const restEffects = (pd.restEffects || []).slice()
-	const nextSeg = pd.nextSeg
+	/*
+	 * 剩余效果挂到当前帧的 restEffects 队列，用 drainEffects 跑（对齐 runSegment）：
+	 * 若某个效果触发【二次挂起】（如 17206 seg2 的 search_deck），余下效果
+	 * （play_prelude_top）留在 frame.restEffects，待 searchPick 等恢复动作调
+	 * drainEffects 时续跑，不再因局部循环而丢失。pd.nation 与 frame.nation
+	 * 均为发起该段的结算国，语义一致。
+	 * 先清 pending 再执行效果：效果本身可能设置新的挂起，顺序不能颠倒。
+	 */
 	P.pending = null
-
-	for (const e of restEffects) {
-		const r = applyEffect(game, pd.nation, e, deps)
+	if (P.resolving) {
+		P.resolving.restEffects = (pd.restEffects || []).slice()
+		const r = drainEffects(game, deps)
 		if (r === 'pending') return game
+	} else {
+		for (const e of (pd.restEffects || [])) {
+			const r = applyEffect(game, pd.nation, e, deps)
+			if (r === 'pending') return game
+		}
 	}
 
 	/* 后续若又挂起，继续等 */

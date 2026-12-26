@@ -20,7 +20,7 @@
 const state = require('./state.js')
 const view = require('./view.js')
 const engine = require('./engine.js')
-const { EFFECTS } = require('./cards.js')
+const { EFFECTS, TAGS } = require('./cards.js')
 
 module.exports = {
 	isEpisode2: state.isEpisode2,
@@ -34,6 +34,8 @@ module.exports = {
 	handle: engine.handle,
 	/* 效果表：rules.js 注入给 engine 用 */
 	EFFECTS: EFFECTS,
+	/* 前奏牌标签载体（US-P5a 引入，如 [大萧条]） */
+	TAGS: TAGS,
 	/* 常量透出，便于测试与调试 */
 	TURN_BASE: state.TURN_BASE,
 	HAND_SIZE: state.HAND_SIZE,
