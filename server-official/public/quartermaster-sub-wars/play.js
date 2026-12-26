@@ -5274,17 +5274,33 @@ function start_resource_swap() {
 		pending_resource.drop = []
 		pending_resource.take = null
 		pending_resource.take_discard = null
+		pending_resource.extraOn = false
+		pending_resource.extraTake = null
+		pending_resource.extraDrop = []
 	}
 	/*
 	 * 打开弹框（先显示"加载中"），再查牌堆里实际可挑的基本卡。
 	 * query 的回复由 on_reply('deck_basics') 填进 pending_resource.basics。
 	 * 17551 战时国债：再查弃牌堆可搜寻的基本卡。
+	 * 17207 民间资源保护：额外找牌区域初始关闭。
 	 */
-	pending_resource = pending_resource || { basics: [], discardBasics: [], take: null, take_discard: null, drop: [] }
+	pending_resource = pending_resource || { basics: [], discardBasics: [], take: null, take_discard: null, drop: [], extraOn: false, extraTake: null, extraDrop: [] }
 	update_resource_box()
 	send_query("deck_basics", null)
 	if (view.rs_can_discard_take)
 		send_query("discard_basics", null)
+}
+
+/* 17207 民间资源保护：勾选/取消「额外找牌」区域 */
+function toggle_resource_extra() {
+	if (!pending_resource) return
+	const cb = document.getElementById("rs_extra_on")
+	pending_resource.extraOn = !!(cb && cb.checked)
+	if (!pending_resource.extraOn) {
+		pending_resource.extraTake = null
+		pending_resource.extraDrop = []
+	}
+	update_resource_box()
 }
 
 function cancel_resource_swap() {
@@ -5307,6 +5323,16 @@ function submit_resource_swap() {
 	const payload = { discard: pending_resource.drop.slice() }
 	if (pending_resource.take) payload.take = pending_resource.take
 	else if (pending_resource.take_discard) payload.take_discard = pending_resource.take_discard
+	/* 17207 民间资源保护：启用额外找牌时附 extra_take / extra_drop */
+	if (pending_resource.extraOn && view.rs_extra_depression) {
+		if (!pending_resource.extraTake) { toast("民间资源保护：请选 1 张额外找的基本卡"); return }
+		if (pending_resource.extraDrop.length !== 2) { toast("民间资源保护：还需选 " + (2 - pending_resource.extraDrop.length) + " 张额外弃牌"); return }
+		if (pending_resource.extraTake === payload.take || pending_resource.extraTake === payload.take_discard) {
+			toast("额外找的基本卡须与正常换取不同"); return
+		}
+		payload.extra_take = pending_resource.extraTake
+		payload.extra_drop = pending_resource.extraDrop.slice()
+	}
 	send_action("resource_swap", payload)
 	/*
 	 * 每回合只能一次：提交后收起弹框。
@@ -5316,7 +5342,7 @@ function submit_resource_swap() {
 	pending_resource = null
 	update_resource_box()
 	update_hand_panel()
-	toast("已换取 1 张基本卡，牌堆已洗混（本回合资源再分配已用完）")
+	toast("已换取基本卡，牌堆已洗混（本回合资源再分配已用完）")
 }
 
 /*
@@ -5348,6 +5374,9 @@ function update_resource_box() {
 		const d = card_elt(c, () => {
 			pending_resource.take = (pending_resource.take === c.id) ? null : c.id
 			pending_resource.take_discard = null
+			/* 与 17207 额外找的基本卡互斥 */
+			if (pending_resource.take === c.id && pending_resource.extraTake === c.id)
+				pending_resource.extraTake = null
 			update_resource_box()
 		})
 		d.classList.toggle("sel", pending_resource.take === c.id)
@@ -5380,9 +5409,12 @@ function update_resource_box() {
 			const i = pending_resource.drop.indexOf(c.id)
 			if (i >= 0)
 				pending_resource.drop.splice(i, 1)
-			else if (pending_resource.drop.length < 3)
+			else if (pending_resource.drop.length < 3) {
 				pending_resource.drop.push(c.id)
-			else
+				/* 与 17207 额外弃牌互斥 */
+				const ei = pending_resource.extraDrop.indexOf(c.id)
+				if (ei >= 0) pending_resource.extraDrop.splice(ei, 1)
+			} else
 				toast("代价只需 3 张，请先取消一张")
 			update_resource_box()
 		})
@@ -5417,6 +5449,65 @@ function update_resource_box() {
 	const ok = document.getElementById("res_confirm")
 	if (ok)
 		ok.disabled = !((pending_resource.take || pending_resource.take_discard) && pending_resource.drop.length === rsMin)
+
+	/* ---- ③ 17207 民间资源保护：额外找牌（可选） ---- */
+	const extraWrap = document.getElementById("res_extra_wrap")
+	if (extraWrap) extraWrap.classList.toggle("hide", !view.rs_extra_depression)
+	if (view.rs_extra_depression && extraWrap) {
+		const cb = document.getElementById("rs_extra_on")
+		if (cb) cb.checked = !!pending_resource.extraOn
+		const extraBody = document.getElementById("res_extra_body")
+		if (extraBody) extraBody.classList.toggle("hide", !pending_resource.extraOn)
+		if (pending_resource.extraOn) {
+			/* 额外找的基本卡（与正常 take / take_discard 互斥） */
+			const exBasicsBox = document.getElementById("res_extra_basics")
+			if (exBasicsBox) {
+				exBasicsBox.innerHTML = ""
+				for (const c of pending_resource.basics) {
+					if (c.id === pending_resource.take || c.id === pending_resource.take_discard) continue
+					const d = card_elt(c, () => {
+						pending_resource.extraTake = (pending_resource.extraTake === c.id) ? null : c.id
+						update_resource_box()
+					})
+					d.classList.toggle("sel", pending_resource.extraTake === c.id)
+					exBasicsBox.appendChild(d)
+				}
+			}
+			/* 额外弃的 2 张：桌面[大萧条]卡 + 手牌，与正常 drop 互斥 */
+			const exDropBox = document.getElementById("res_extra_drop")
+			if (exDropBox) {
+				exDropBox.innerHTML = ""
+				const tableCands = view.rs_depression_table_cands || []
+				for (const c of tableCands) {
+					const picked = pending_resource.extraDrop.indexOf(c.card) >= 0
+					const d = card_elt(c, () => {
+						const i = pending_resource.extraDrop.indexOf(c.card)
+						if (i >= 0) pending_resource.extraDrop.splice(i, 1)
+						else if (pending_resource.extraDrop.length < 2) pending_resource.extraDrop.push(c.card)
+						else toast("额外代价只需 2 张，请先取消一张")
+						update_resource_box()
+					})
+					d.classList.toggle("sel", picked)
+					exDropBox.appendChild(d)
+				}
+				for (const c of hand) {
+					if (pending_resource.drop.indexOf(c.id) >= 0) continue
+					const picked = pending_resource.extraDrop.indexOf(c.id) >= 0
+					const d = card_elt(c, () => {
+						const i = pending_resource.extraDrop.indexOf(c.id)
+						if (i >= 0) pending_resource.extraDrop.splice(i, 1)
+						else if (pending_resource.extraDrop.length < 2) pending_resource.extraDrop.push(c.id)
+						else toast("额外代价只需 2 张，请先取消一张")
+						update_resource_box()
+					})
+					d.classList.toggle("sel", picked)
+					exDropBox.appendChild(d)
+				}
+			}
+			const exDropNote = document.getElementById("res_extra_drop_note")
+			if (exDropNote) exDropNote.textContent = pending_resource.extraDrop.length + "/2"
+		}
+	}
 }
 
 /* ============================================================

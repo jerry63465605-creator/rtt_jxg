@@ -18301,6 +18301,12 @@ STATUS_EFFECTS['17205'] = {
 	desc: '计分阶段开始时，可弃置[大萧条]和手牌共3张：弃置[大萧盘的余波]（持续效果）',
 	from_prelude: true,
 }
+/* 17207 民间资源保护（US-P5d）：前奏[持续][大萧条]卡，明置到美国桌面供显示。 */
+STATUS_EFFECTS['17207'] = {
+	name: '民间资源保护',
+	desc: '资源再分配时，可弃置[大萧条]和手牌共2张：额外找出1张基本卡（持续效果）',
+	from_prelude: true,
+}
 
 /*
  * 【2026-10-31 S1 玩家口径】"代价照付、只拦效果"。
@@ -26932,6 +26938,36 @@ function resource_swap(game, nation, arg) {
 	if (!c) return { ok: false, reason: '未指定要挑选的牌' }
 	if (c.type !== 'BASIC') return { ok: false, reason: '资源再分配只能挑选【基本卡】' }
 
+	/*
+	 * 17207 民间资源保护（US-P5d）：[持续][大萧条]美国资源再分配时，
+	 * 可额外弃「桌面[大萧条]卡 ∪ 正式手牌」共 2 张：额外找出 1 张基本卡（[战略卡]=BASIC）。
+	 * 随正常资源再分配一并结算（同一次提交、同一次洗牌），不单独占资源再分配次数。
+	 * 校验全部前置，杜绝"白弃牌"。
+	 */
+	let extraDrop = null, extraTake = null, extraCard = null
+	if (nation === '美国' && table_has(game, '美国', 17207) &&
+		(arg && (arg.extra_drop || arg.extra_take))) {
+		extraDrop = (arg && arg.extra_drop) || []
+		extraTake = arg && arg.extra_take
+		if (!Array.isArray(extraDrop) || extraDrop.length !== 2 || !extraTake)
+			return { ok: false, reason: '【民间资源保护】需额外弃置 2 张并选择 1 张基本卡' }
+		const pool = depression_discard_pool(game)
+		const exSeen = {}
+		for (const id of extraDrop) {
+			if (pool.indexOf(id) < 0)
+				return { ok: false, reason: '【民间资源保护】额外弃牌不在可选范围' }
+			if (exSeen[String(id)] || drop.indexOf(id) >= 0)
+				return { ok: false, reason: '【民间资源保护】额外弃牌重复或与正常代价重叠' }
+			exSeen[String(id)] = true
+		}
+		if (deck.indexOf(extraTake) < 0 || extraTake === take ||
+			(arg && extraTake === arg.take_discard))
+			return { ok: false, reason: '【民间资源保护】额外找出的基本卡须与正常换取不同且在牌堆中' }
+		extraCard = inst_card(extraTake)
+		if (!extraCard || extraCard.type !== 'BASIC')
+			return { ok: false, reason: '【民间资源保护】额外找出只能是基本卡' }
+	}
+
 	for (const id of drop) discard_card(game, nation, id)
 	if (takeFromDiscard) {
 		const di = (game.discard[nation] || []).indexOf(take)
@@ -26940,21 +26976,33 @@ function resource_swap(game, nation, arg) {
 		game.decks[nation] = deck.filter(id => id !== take)
 	}
 	game.hands[nation].push(take)
+	/* 17207 额外弃牌与额外找牌（与正常换取共用一次洗牌） */
+	if (extraDrop) {
+		const tableCands = depression_table_cards(game)
+		for (const id of extraDrop) {
+			if (tableCands.indexOf(id) >= 0) discard_table_card(game, nation, id)
+			else discard_card(game, nation, id)
+		}
+		game.decks[nation] = (game.decks[nation] || []).filter(id => id !== extraTake)
+		game.hands[nation].push(extraTake)
+	}
 	if (!takeFromDiscard) shuffle_deck(game, nation)
 
 	game.resource_swaps[nation] = (game.resource_swaps[nation] || 0) + 1
 
 	return {
-		ok: true, gained: c, discarded: drop.length,
+		ok: true, gained: c, discarded: drop.length, extraGained: extraCard,
 		/*
 		 * desc 只给【本方】客户端（toast / 提示），可以带牌面；
 		 * 写进 game.log 的用 logDesc —— 见下方 HIDDEN_CARD_DESC 说明，
 		 * 「换到了哪张基本卡」属于手牌信息，不能给对手看。
 		 */
 		desc: '弃 ' + drop.length + ' 张手牌，换取基本卡《' + c.name + '》' +
-			(takeFromDiscard ? '（来自弃牌堆）' : ''),
+			(takeFromDiscard ? '（来自弃牌堆）' : '') +
+			(extraCard ? '；民间资源保护额外弃 2 张，找出基本卡《' + extraCard.name + '》' : ''),
 		logDesc: '弃 ' + drop.length + ' 张手牌换取 1 张基本卡' +
-			(takeFromDiscard ? '（来自弃牌堆）' : ''),
+			(takeFromDiscard ? '（来自弃牌堆）' : '') +
+			(extraCard ? '（民间资源保护：额外弃 2 张，额外找出 1 张基本卡）' : ''),
 	}
 }
 
@@ -32443,6 +32491,17 @@ exports.view = function (state, current) {
 		rs_can_discard_take: !!(my_nation && my_nation === '美国' && table_has(game, '美国', 17551)
 			&& game.turn_phase === PH.RESOURCE
 			&& !(game.resource_swaps && game.resource_swaps[my_nation])),
+		/* 17207 民间资源保护：美国资源再分配可额外弃[大萧条]+手牌共2张，额外找1张基本卡 */
+		rs_extra_depression: !!(my_nation && my_nation === '美国' && table_has(game, '美国', 17207)
+			&& game.turn_phase === PH.RESOURCE
+			&& !(game.resource_swaps && game.resource_swaps[my_nation]) &&
+			depression_discard_pool(game).length >= 2 &&
+			deck_basics(game, '美国').length >= 2),
+		rs_depression_table_cands: (my_nation === '美国' && table_has(game, '美国', 17207))
+			? depression_table_cards(game).map(function (cid) {
+				const cd = inst_card(cid)
+				return { card: cid, name: cd ? cd.name : String(cid) }
+			}) : [],
 
 		/* ---- 收回本国部队（easy_rule 五.1）---- */
 		ask_remove: !!(game.ask_remove || {})[side],

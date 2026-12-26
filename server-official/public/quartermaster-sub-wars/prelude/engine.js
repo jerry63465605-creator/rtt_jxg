@@ -2211,6 +2211,11 @@ function afterSegmentEffects(game, deps) {
 	const P = game.prelude
 	const frame = P.resolving
 	if (!frame) return finishActionPhase(game, deps)
+	/* 已收尾的帧不再改 stage：嵌套打出同步完成（如 17206 seg2 检索置顶后打出 17207，
+	 * 17207 seg1 无候选直接跳过）时，finishResolve 已把父帧置 settled 并弹出子帧，
+	 * 随后 searchPick 仍会调用本函数；若不在此拦截，会落到 markSeg1Done 把 stage
+	 * 改回 seg1_done -> 白名单给 prelude_end_seg1 而非 prelude_advance_phase = 卡死。 */
+	if (frame.stage === 'settled') return game
 	if (frame.stage === 'seg2') {
 		game.log.push('【前奏】第二段结算完成')
 		return finishResolve(game, deps)

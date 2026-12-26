@@ -242,6 +242,25 @@
 			</div>
 			<div id="res_cost" class="card-grid"></div>
 		</div>
+		<!-- 17207 民间资源保护（US-P5d）：可选额外找牌，默认隐藏 -->
+		<div id="res_extra_wrap" class="modal-section hide">
+			<label class="modal-label" style="cursor:pointer">
+				<input type="checkbox" id="rs_extra_on" onclick="toggle_resource_extra()">
+				民间资源保护：额外弃[大萧条]和手牌共 2 张，额外找出 1 张基本卡
+			</label>
+			<div id="res_extra_body" class="hide">
+				<div class="modal-label">
+					③ 额外找的 1 张基本卡
+					<span id="res_extra_take_note" class="modal-hint">（牌堆中，与①不同）</span>
+				</div>
+				<div id="res_extra_basics" class="card-grid"></div>
+				<div class="modal-label">
+					④ 额外弃的 2 张（桌面[大萧条]卡或手牌）
+					<span id="res_extra_drop_note" class="modal-hint">0/2</span>
+				</div>
+				<div id="res_extra_drop" class="card-grid"></div>
+			</div>
+		</div>
 		<div class="modal-foot">
 			<button id="res_confirm" class="action primary" onclick="submit_resource_swap()">确认换取</button>
 			<button class="action" onclick="cancel_resource_swap()">取消</button>

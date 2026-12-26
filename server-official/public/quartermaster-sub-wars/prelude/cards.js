@@ -1347,4 +1347,16 @@ EFFECTS['17205'] = {
 	},
 }
 
+/* 17207 民间资源保护（US-P5d）：[持续][大萧条]检视前奏牌堆，选择并打出1张[军备卡]。
+ * 第二段「[军备卡][资源再分配]时，可弃置[大萧条]和手牌共2张：额外找出1张[战略卡]」是正式局触发，
+ * 走 rules.js 的 resource_swap 内嵌额外找牌（[战略卡]=基本卡 BASIC），非前奏 DSL。
+ * seg1 照抄 14903 进军莱茵兰 seg1（deck:'prelude' + type:'ARMAMENT' + to:'table_response'）。 */
+EFFECTS['17207'] = {
+	name: '民间资源保护',
+	persistent: true,
+	seg1: {
+		effect: [{ op: 'search_deck', deck: 'prelude', n: 1, type: 'ARMAMENT', to: 'table_response' }],
+	},
+}
+
 module.exports = { EFFECTS, TAGS }
