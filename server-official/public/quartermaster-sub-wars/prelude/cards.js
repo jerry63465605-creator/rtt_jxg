@@ -1335,4 +1335,16 @@ EFFECTS['17204'] = {
 	},
 }
 
+/* 17205 整顿经济（US-P5c）：[持续][大萧条]<美国>增加1个计分标记。
+ * 第二段「计分阶段开始时，可弃置[大萧条]和手牌共3张：弃置[大萧盘的余波]」是正式局持续触发，
+ * 走 rules.js 的 depression_offer + action_depression_play（follow:'discard_17555'），非前奏 DSL。
+ * seg1 marker op 复用正式原子 add_marker（参与正式计分）。 */
+EFFECTS['17205'] = {
+	name: '整顿经济',
+	persistent: true,
+	seg1: {
+		effect: [{ op: 'marker', space: '美国', delta: 1 }],
+	},
+}
+
 module.exports = { EFFECTS, TAGS }

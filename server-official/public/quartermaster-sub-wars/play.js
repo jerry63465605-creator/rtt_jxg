@@ -2910,9 +2910,10 @@ function update_us_depression_discard_box() {
 		'弃完后该卡自动结算 —— 代价已付，不会重复询问。', opt)
 }
 
-/* 【2026-12-27】17204 振兴公共事业（US-P5b）：美国打出[事件卡]后，
- * 可弃置[大萧条]和手牌共 N 张：打出 1 张[状态卡]。
- * 弹框内一次选齐「弃牌（桌面[大萧条]卡 + 正式手牌）」与「打出的状态卡」，一次提交。 */
+/* 【2026-12-27】17204 振兴公共事业（US-P5b）/ 17205 整顿经济（US-P5c）：
+ * 可弃置[大萧条]和手牌共 N 张：打出 1 张[状态卡]（follow:'play_status'）
+ * 或 弃置[大萧盘的余波]（follow:'discard_17555'）。
+ * 弹框内一次选齐「弃牌（桌面[大萧条]卡 + 正式手牌）」与后续目标，一次提交。 */
 function update_depression_offer_box() {
 	const dp = view && view.depression_play
 	if (!dp) {
@@ -2928,12 +2929,17 @@ function update_depression_offer_box() {
 	if (!pending_depression_play) pending_depression_play = { drop: [], play: null }
 	const st = pending_depression_play
 	const need = dp.need || 3
+	const isPlayStatus = dp.follow !== 'discard_17555'
+	const title = dp.follow === 'discard_17555' ? '整顿经济' : '振兴公共事业'
+	const triggerZh = dp.follow === 'discard_17555' ? '美国计分阶段开始时' : '美国打出事件卡后'
+	const followZh = isPlayStatus ? '再免费打出 1 张手牌[状态卡]' : '再弃置[大萧盘的余波]'
 	const tableCands = dp.table_cands || []
 	const handCands = dp.hand_cands || []
 	const allCands = tableCands.concat(handCands)
 	const isValid = function (id) { return allCands.some(c => c.card === id) }
 	/* 清理已失效的选中项 */
 	st.drop = st.drop.filter(isValid)
+	if (!isPlayStatus) st.play = null
 	if (st.play && !handCands.some(c => c.card === st.play && c.type === 'STATUS')) st.play = null
 	if (st.play && st.drop.indexOf(st.play) >= 0) st.drop.splice(st.drop.indexOf(st.play), 1)
 
@@ -2958,29 +2964,34 @@ function update_depression_offer_box() {
 		opt.push({ label: (on ? '✓弃·手牌 ' : '弃·手牌 ') + c.name,
 			cls: on ? 'primary' : '', onClick: () => toggleDrop(c.card) })
 	}
-	/* 打出状态卡候选：手牌中的 STATUS 卡 */
-	for (const c of handCands) {
-		if (c.type !== 'STATUS') continue
-		const on = st.play === c.card
-		opt.push({ label: (on ? '★打出 ' : '打出 ') + c.name,
-			cls: on ? 'primary' : '', onClick: () => {
-				if (st.play === c.card) st.play = null
-				else {
-					st.play = c.card
-					const di = st.drop.indexOf(c.card)
-					if (di >= 0) st.drop.splice(di, 1)
-				}
-				update_hand_panel()
-			} })
+	/* 打出状态卡候选：仅 follow='play_status' 时显示（手牌中的 STATUS 卡） */
+	if (isPlayStatus) {
+		for (const c of handCands) {
+			if (c.type !== 'STATUS') continue
+			const on = st.play === c.card
+			opt.push({ label: (on ? '★打出 ' : '打出 ') + c.name,
+				cls: on ? 'primary' : '', onClick: () => {
+					if (st.play === c.card) st.play = null
+					else {
+						st.play = c.card
+						const di = st.drop.indexOf(c.card)
+						if (di >= 0) st.drop.splice(di, 1)
+					}
+					update_hand_panel()
+				} })
+		}
 	}
-	const ready = st.drop.length === need && !!st.play
+	const ready = st.drop.length === need && (isPlayStatus ? !!st.play : true)
 	opt.push({
-		label: ready ? '确认（弃 ' + need + ' 张 + 打出状态卡）' : '需弃 ' + st.drop.length + '/' + need + ' 张并选 1 张状态卡',
+		label: ready ? (isPlayStatus ? '确认（弃 ' + need + ' 张 + 打出状态卡）' : '确认（弃 ' + need + ' 张 + 弃置[大萧盘的余波]）')
+			: '需弃 ' + st.drop.length + '/' + need + ' 张' + (isPlayStatus ? '并选 1 张状态卡' : ''),
 		cls: 'primary', disabled: !ready,
 		onClick: () => {
-			if (!ready) { toast('请先弃满 ' + need + ' 张并选择 1 张状态卡'); return }
+			if (!ready) { toast('请先弃满 ' + need + ' 张' + (isPlayStatus ? '并选择 1 张状态卡' : '')); return }
 			pending_depression_play = null
-			send_action('depression_play', { drop: st.drop.slice(), play: st.play })
+			const payload = { drop: st.drop.slice() }
+			if (isPlayStatus) payload.play = st.play
+			send_action('depression_play', payload)
 		},
 	})
 	opt.push({ label: '跳过', onClick: () => {
@@ -2988,9 +2999,9 @@ function update_depression_offer_box() {
 		send_action('depression_play', { skip: true })
 	} })
 	claim_ask_box('depression_play')
-	render_ask_box('振兴公共事业：弃置[大萧条]和手牌共 ' + need + ' 张',
-		'美国打出事件卡后，可弃置桌面[大萧条]卡与正式手牌共 ' + need +
-		' 张，再免费打出 1 张手牌[状态卡]（点「弃·桌面/弃·手牌」选代价，点「打出」选状态卡）。', opt)
+	render_ask_box(title + '：弃置[大萧条]和手牌共 ' + need + ' 张',
+		triggerZh + '，可弃置桌面[大萧条]卡与正式手牌共 ' + need + ' 张，' + followZh +
+		'（点「弃·桌面/弃·手牌」选代价' + (isPlayStatus ? '，点「打出」选状态卡' : '') + '）。', opt)
 }
 
 /* 【2026-10-08】17732 德国军事顾问：借用德国状态卡。
