@@ -1216,6 +1216,8 @@ function update_phase_buttons() {
 	update_us_depression_box()
 	/* 【2026-10-15】17555 大萧条的余波 ①：打出事件/状态卡后强制自选弃 1 张手牌 */
 	update_us_depression_discard_box()
+	/* 【2026-12-27】17204 振兴公共事业：打出事件卡后组合弃牌 + 免费打状态卡 */
+	update_depression_offer_box()
 	/* 桌面状态卡渲染（含可触发高亮） */
 	update_table_status()
 	/*
@@ -2906,6 +2908,89 @@ function update_us_depression_discard_box() {
 	render_ask_box('大萧条的余波：出牌前须弃置 1 张手牌',
 		'美国打出[事件/状态]卡，须先自选弃置 1 张手牌（点手牌选择，再点下方确认）。' +
 		'弃完后该卡自动结算 —— 代价已付，不会重复询问。', opt)
+}
+
+/* 【2026-12-27】17204 振兴公共事业（US-P5b）：美国打出[事件卡]后，
+ * 可弃置[大萧条]和手牌共 N 张：打出 1 张[状态卡]。
+ * 弹框内一次选齐「弃牌（桌面[大萧条]卡 + 正式手牌）」与「打出的状态卡」，一次提交。 */
+function update_depression_offer_box() {
+	const dp = view && view.depression_play
+	if (!dp) {
+		if (pending_depression_play) {
+			pending_depression_play = null
+			update_hand_panel()
+		}
+		clear_own_ask_box('depression_play')
+		return
+	}
+	/* 让位守卫：17555 强制弃牌框（前置挂起）优先级更高，避免被本框覆盖 */
+	if (view.us_depression_discard) return
+	if (!pending_depression_play) pending_depression_play = { drop: [], play: null }
+	const st = pending_depression_play
+	const need = dp.need || 3
+	const tableCands = dp.table_cands || []
+	const handCands = dp.hand_cands || []
+	const allCands = tableCands.concat(handCands)
+	const isValid = function (id) { return allCands.some(c => c.card === id) }
+	/* 清理已失效的选中项 */
+	st.drop = st.drop.filter(isValid)
+	if (st.play && !handCands.some(c => c.card === st.play && c.type === 'STATUS')) st.play = null
+	if (st.play && st.drop.indexOf(st.play) >= 0) st.drop.splice(st.drop.indexOf(st.play), 1)
+
+	const opt = []
+	const toggleDrop = function (id) {
+		const i = st.drop.indexOf(id)
+		if (i >= 0) st.drop.splice(i, 1)
+		else if (st.drop.length < need) {
+			if (st.play === id) st.play = null
+			st.drop.push(id)
+		}
+		update_hand_panel()
+	}
+	/* 弃牌候选：桌面[大萧条]卡 + 正式手牌 */
+	for (const c of tableCands) {
+		const on = st.drop.indexOf(c.card) >= 0
+		opt.push({ label: (on ? '✓弃·桌面 ' : '弃·桌面 ') + c.name,
+			cls: on ? 'primary' : '', onClick: () => toggleDrop(c.card) })
+	}
+	for (const c of handCands) {
+		const on = st.drop.indexOf(c.card) >= 0
+		opt.push({ label: (on ? '✓弃·手牌 ' : '弃·手牌 ') + c.name,
+			cls: on ? 'primary' : '', onClick: () => toggleDrop(c.card) })
+	}
+	/* 打出状态卡候选：手牌中的 STATUS 卡 */
+	for (const c of handCands) {
+		if (c.type !== 'STATUS') continue
+		const on = st.play === c.card
+		opt.push({ label: (on ? '★打出 ' : '打出 ') + c.name,
+			cls: on ? 'primary' : '', onClick: () => {
+				if (st.play === c.card) st.play = null
+				else {
+					st.play = c.card
+					const di = st.drop.indexOf(c.card)
+					if (di >= 0) st.drop.splice(di, 1)
+				}
+				update_hand_panel()
+			} })
+	}
+	const ready = st.drop.length === need && !!st.play
+	opt.push({
+		label: ready ? '确认（弃 ' + need + ' 张 + 打出状态卡）' : '需弃 ' + st.drop.length + '/' + need + ' 张并选 1 张状态卡',
+		cls: 'primary', disabled: !ready,
+		onClick: () => {
+			if (!ready) { toast('请先弃满 ' + need + ' 张并选择 1 张状态卡'); return }
+			pending_depression_play = null
+			send_action('depression_play', { drop: st.drop.slice(), play: st.play })
+		},
+	})
+	opt.push({ label: '跳过', onClick: () => {
+		pending_depression_play = null
+		send_action('depression_play', { skip: true })
+	} })
+	claim_ask_box('depression_play')
+	render_ask_box('振兴公共事业：弃置[大萧条]和手牌共 ' + need + ' 张',
+		'美国打出事件卡后，可弃置桌面[大萧条]卡与正式手牌共 ' + need +
+		' 张，再免费打出 1 张手牌[状态卡]（点「弃·桌面/弃·手牌」选代价，点「打出」选状态卡）。', opt)
 }
 
 /* 【2026-10-08】17732 德国军事顾问：借用德国状态卡。
@@ -5120,6 +5205,8 @@ let pending_resource = null    /* { basics:[...], take: id|null, drop: [ids] } *
 let pending_skill_discard = null
 /* 17555 大萧条的余波 ①：客户端收集"强制自选弃 1 张手牌"的临时状态（仅存在于客户端） */
 let pending_depression_discard = null
+/* 17204 振兴公共事业（US-P5b）：客户端收集"弃[大萧条]+手牌共N张 + 选1张状态卡打出" */
+let pending_depression_play = null
 
 /* ============================================================
  * 空军阶段②：弃 1 张手牌，调度 1 支空军

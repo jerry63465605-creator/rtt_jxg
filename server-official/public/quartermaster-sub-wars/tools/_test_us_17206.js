@@ -78,10 +78,13 @@ ln('=== 2) 手牌含多张[大萧条]：nested_play 挂起且 candidates 只含[
 	ok(pd && pd.kind === 'nested_play' && pd.n === 1, '挂起 nested_play n:1')
 	ok(pd && JSON.stringify((pd.candidates || []).slice().sort()) ===
 		JSON.stringify(['17204', '17205']), '【核心】候选仅含[大萧条]（排除 15200/18000）')
-	/* 选 17204 完成 seg1 */
+	/* 选 17204 嵌套打出：US-P5b 后 17204 已实装 seg1，嵌套进入其 search_deck（非 skip） */
 	g = rules.action(g, 'Allies', 'prelude_nested_play', { card: '17204' })
 	ok(played(g, '17204') && !played(g, '17205'), '选出 17204 打出')
-	ok(g.prelude.resolving.stage === 'seg1_done', '停在 seg1_done')
+	ok(g.prelude.resolving && g.prelude.resolving.cardId === '17204' &&
+		g.prelude.pending && g.prelude.pending.kind === 'search_deck' &&
+		g.prelude.pending.pickType === 'STATUS',
+		'17204 已实装：嵌套进入其 seg1 的 search_deck(STATUS)')
 }
 
 ln('')

@@ -1323,4 +1323,16 @@ EFFECTS['17206'] = {
 	},
 }
 
+/* 17204 振兴公共事业（US-P5b）：[持续][大萧条]检视牌堆前10张牌，选择并打出1张[状态卡]。
+ * 第二段「打出[事件卡]后，可弃置[大萧条]和手牌共3张：打出1张[状态卡]」是正式局持续触发，
+ * 走 rules.js 的 depression_offer + action_depression_play，非前奏 DSL。
+ * seg1 照抄 18004 一国建成社会主义 seg1（topN:10 + pickType:'STATUS' + to:'auto'）。 */
+EFFECTS['17204'] = {
+	name: '振兴公共事业',
+	persistent: true,
+	seg1: {
+		effect: [{ op: 'search_deck', n: 1, topN: 10, pickType: 'STATUS', to: 'auto' }],
+	},
+}
+
 module.exports = { EFFECTS, TAGS }

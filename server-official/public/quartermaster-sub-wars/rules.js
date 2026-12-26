@@ -18288,6 +18288,13 @@ STATUS_EFFECTS['18308'] = {
 	desc: '<非洲南部>的英国或法国陆军总是处于补给状态（持续效果，效果由补给光环实现）',
 	from_prelude: true,
 }
+/* 17204 振兴公共事业（US-P5b）：前奏[持续][大萧条]卡，明置到美国桌面供显示。
+ * 效果由 depression_offer + action_depression_play 实现，这里只写 name/desc，不写 auto/trigger。 */
+STATUS_EFFECTS['17204'] = {
+	name: '振兴公共事业',
+	desc: '打出[事件卡]后，可弃置[大萧条]和手牌共3张：打出1张[状态卡]（持续效果）',
+	from_prelude: true,
+}
 
 /*
  * 【2026-10-31 S1 玩家口径】"代价照付、只拦效果"。
@@ -24821,6 +24828,8 @@ function finish_event_card(game, nation, card_id, opt) {
 			nation: nation, card: card_id, card_obj: inst_card(card_id),
 		}, false)
 	} catch (e) { game.log.push('play_card(分步收尾) 错误：' + e.message) }
+	/* 17204 振兴公共事业（US-P5b）：分步 EVENT 卡结算完成同样武装机会（与单步分支对称） */
+	try { arm_depression_offer(game, nation) } catch (e) { game.log.push('振兴公共事业触发错误：' + e.message) }
 	return game
 }
 
@@ -30880,6 +30889,19 @@ exports.view = function (state, current) {
 		 */
 		us_depression_discard: !!(faction_of_nation('美国') === side &&
 			game.us_depression_discard && game.us_depression_discard.pending && table_has(game, '美国', 17555)),
+		/* 17204 振兴公共事业（US-P5b）：组合弃牌机会，仅美国阵营下发候选（桌面[大萧条]卡+正式手牌） */
+		depression_play: (game.depression_offer && table_has(game, '美国', 17204) &&
+			faction_of_nation('美国') === side) ? {
+			need: game.depression_offer.need || 3,
+			table_cands: depression_table_cards(game).map(function (cid) {
+				const c = inst_card(cid)
+				return { card: cid, name: c ? c.name : String(cid) }
+			}),
+			hand_cands: ((game.hands && game.hands['美国']) || []).map(function (cid) {
+				const c = inst_card(cid)
+				return { card: cid, name: c ? c.name : String(cid), type: c ? c.type : null }
+			}),
+		} : null,
 		/*
 		 * 【2026-10-25】15328《破译恩尼格码》延迟窗口。
 		 * 按【阵营】过滤：只有英国阵营看得到（对手不该知道英国手里有这张暗置响应）。
@@ -33808,6 +33830,11 @@ function build_actions_inner(game, side, is_my_turn, pendingBattle, pendingTrigg
 		faction_of_nation('美国') === side) {
 		acts.us_depression_discard = 1
 	}
+	/* 17204 振兴公共事业（US-P5b）：美国打出事件卡后的组合弃牌机会（仅美国阵营可见） */
+	if (game.depression_offer && table_has(game, '美国', 17204) &&
+		faction_of_nation('美国') === side) {
+		acts.depression_play = 1
+	}
 
 	/* 17817 进攻是最好的防守：待结算时给出"继续进攻"动作（建立对德战斗预算）。
 	 * 仅苏联阵营可见；若有大清洗机会则提示玩家先处理大清洗。 */
@@ -35256,6 +35283,9 @@ function action_play_card(game, side, current, arg) {
 						nation: nation, card: card_id, card_obj: c,
 					}, false)
 				} catch (e) { game.log.push('play_card(event) 错误：' + e.message) }
+				/* 17204 振兴公共事业（US-P5b）：美国打出[事件卡]后，若 17204 在桌面，
+				 * 武装一次「弃[大萧条]+手牌共3张：打出1张[状态卡]」机会（可选，常驻直到消费/跳过）。 */
+				try { arm_depression_offer(game, nation) } catch (e) { game.log.push('振兴公共事业触发错误：' + e.message) }
 			}
 			return game
 			}
@@ -38456,6 +38486,98 @@ function action_us_depression_use(game, side, current, arg) {
 	}
 }
 
+/* ============================================================
+ * 17204 振兴公共事业（US-P5b）—— 大萧条组合弃牌代价底座
+ * 供 US-P5b/c/d 复用：弃「桌面[大萧条]卡 ∪ 美国正式手牌」共 N 张后执行后续效果。
+ * ============================================================ */
+
+/* 桌面 [大萧条] 卡：game.table['美国'] 中面 id 在 TAGS['大萧条'] 的条目（原样返回实例/面 id） */
+function depression_table_cards(game) {
+	const tags = (prelude.TAGS && prelude.TAGS['大萧条']) || []
+	return ((game.table || {})['美国'] || []).filter(function (cid) {
+		return tags.map(String).indexOf(String(inst_card_id(cid))) >= 0
+	})
+}
+
+/* 组合弃牌候选池：桌面[大萧条]卡 + 美国正式手牌（去重按原值） */
+function depression_discard_pool(game) {
+	return depression_table_cards(game).concat((game.hands && game.hands['美国']) || [])
+}
+
+/* 美国打出[事件卡]后武装机会：桌面有 17204 且组合候选 >= need 且有可打出的 STATUS 卡 */
+function arm_depression_offer(game, nation) {
+	if (nation !== '美国') return
+	if (!table_has(game, '美国', 17204)) return
+	const need = 3
+	if (depression_discard_pool(game).length < need) return
+	const hasStatus = ((game.hands && game.hands['美国']) || []).some(function (cid) {
+		const c = inst_card(cid)
+		return c && c.type === 'STATUS'
+	})
+	if (!hasStatus) return
+	game.depression_offer = { source: '17204', need: need }
+	game.log.push('【振兴公共事业】美国打出事件卡后，可弃置[大萧条]和手牌共 ' + need +
+		' 张：打出1张[状态卡]')
+}
+
+/* 17204 动作：{ drop:[...] 恰好 need 张, play: 手牌STATUS卡 } 或 { skip:true } */
+function action_depression_play(game, side, current, arg) {
+	if (faction_of_nation('美国') !== side) {
+		game.log.push('只有美国阵营可以处理《振兴公共事业》的机会')
+		return game
+	}
+	const off = game.depression_offer
+	if (!off) {
+		game.log.push('当前没有「振兴公共事业」机会（美国打出事件卡后触发）')
+		return game
+	}
+	if (!table_has(game, '美国', 17204)) {
+		game.depression_offer = null
+		game.log.push('【振兴公共事业】已不在桌面，机会取消')
+		return game
+	}
+	if (arg && arg.skip) {
+		game.depression_offer = null
+		game.log.push('【振兴公共事业】放弃发动')
+		return game
+	}
+	const need = off.need || 3
+	const drop = (arg && arg.drop) || []
+	const play = arg && arg.play
+	const pool = depression_discard_pool(game)
+	if (drop.length !== need || drop.some(function (id) { return pool.indexOf(id) < 0 }) ||
+		new Set(drop.map(String)).size !== drop.length) {
+		game.log.push('【振兴公共事业】须选择 ' + need + ' 张不同的桌面[大萧条]卡或正式手牌作为代价')
+		return game
+	}
+	const pc = play ? inst_card(play) : null
+	if (!pc || pc.type !== 'STATUS' ||
+		((game.hands['美国'] || []).indexOf(play) < 0) || (drop.indexOf(play) >= 0)) {
+		game.log.push('【振兴公共事业】请指定 1 张不在弃牌中的美国手牌[状态卡]打出')
+		return game
+	}
+	/* 执行组合弃牌：桌面卡走 discard_table_card，手牌走 discard_card */
+	let nTable = 0, nHand = 0
+	for (const id of drop) {
+		if (depression_table_cards(game).indexOf(id) >= 0) {
+			if (discard_table_card(game, '美国', id)) nTable++
+		} else {
+			if (discard_card(game, '美国', id)) nHand++
+		}
+	}
+	/* 复用正式权威原子免费打出状态卡（不占出牌名额，同 17850 大清洗） */
+	const r = play_status_card_impl(game, '美国', play)
+	if (!r.ok) {
+		game.log.push('【振兴公共事业】奖励状态卡打出失败：' + r.reason)
+		return game
+	}
+	game.depression_offer = null
+	game.log.push('【振兴公共事业】弃置 ' + nTable + ' 张桌面[大萧条]+' + nHand +
+		' 张手牌，打出状态卡《' + pc.name + '》')
+	refresh(game)
+	return game
+}
+
 /* 搬自 do_action 的 `if (action === 'resolve_red')` 分支（逐字） */
 function action_resolve_red(game, side, current, arg) {
 	/* 内层块：分支若自带 `const arg / game / side / current` 声明，靠块级遮蔽避免与形参重名 */
@@ -41530,6 +41652,7 @@ function do_action(state, current, action, arg) {
 	if (action === 'resolve_japan_delegate') return action_resolve_japan_delegate(game, side, current, arg)
 
 	if (action === 'us_depression_use') return action_us_depression_use(game, side, current, arg)
+	if (action === 'depression_play') return action_depression_play(game, side, current, arg)
 
 	if (action === 'us_depression_discard') return action_us_depression_discard(game, side, current, arg)
 
