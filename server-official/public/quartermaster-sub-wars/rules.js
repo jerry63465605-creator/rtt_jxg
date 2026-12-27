@@ -19597,6 +19597,31 @@ RESPONSE_EFFECTS['17217'] = {
 	notes: '计分阶段开始时：英国建设1支陆军',
 }
 
+/*
+ * 【美国军备 US-A2】17213 企业号航空母舰：发起或被发起海战后：在战斗地区建设1支海军。
+ * 触发主体 = 美国：美国发起（ctx.nation）或美国被发起（ctx.victimNation / 空军代受分支
+ * result.removed_nation）。预检 can_build_at，海战结束后该海域无法建设时不弹窗（不白付代价）。
+ * 执行照 14921 装甲掷弹兵：build_piece + _armamentBattling 防护。
+ */
+RESPONSE_EFFECTS['17213'] = {
+	name: '企业号航空母舰',
+	actor: '美国',
+	trigger: {
+		on: 'battle',
+		filter: (g, ctx, side) => {
+			if (g._armamentBattling) return false
+			if (side !== ALLIES || !ctx || ctx.kind !== 'sea') return false
+			const usInvolved = ctx.nation === '美国' || ctx.victimNation === '美国' ||
+				!!(ctx.result && ctx.result.removed_nation === '美国')
+			if (!usInvolved) return false
+			const sp = Number(ctx.space)
+			if (!Number.isFinite(sp)) return false
+			return can_build_at(g, '美国', sp, 'navy').ok
+		},
+	},
+	notes: '发起或被发起海战后：在战斗地区建设1支海军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -20224,6 +20249,22 @@ const RESPONSE_EFFECT_IMPL = {
 			ok: !!(r && r.ok !== false),
 			desc: (r && r.ok !== false)
 				? ('在<' + data.name_of(sp) + '>建设 1 支陆军')
+				: ('（建设失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 【美国军备 US-A2】17213 企业号航空母舰：在战斗地区建设 1 支美国海军（照 14921）。 */
+	'17213': (game, side, ctx) => {
+		const sp = Number(ctx && ctx.space)
+		if (!Number.isFinite(sp)) return { ok: false, desc: '（缺少战斗地区）' }
+		game._armamentBattling = true
+		let r
+		try { r = build_piece(game, '美国', 'navy', sp) }
+		finally { game._armamentBattling = false }
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('在<' + data.name_of(sp) + '>建设 1 支海军')
 				: ('（建设失败：' + ((r && r.reason) || '') + '）'),
 		}
 	},
