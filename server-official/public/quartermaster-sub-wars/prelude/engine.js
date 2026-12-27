@@ -91,8 +91,8 @@ function checkTurn(game, current, deps) {
 
 /*
  * 打出手牌。
- * 第 3 步只做「移出手牌 → 进弃牌堆 → 记日志 → 进卡牌阶段」；
- * 卡牌效果在 resolveCard() 里结算（第 4 步接入）。
+ * 普通前奏牌：移出手牌 → 进弃牌堆 → 记日志 → 进卡牌阶段（效果在 resolveCard 里结算）；
+ * 军备卡：移出手牌 → 暗置到响应区（placeArmament），不进弃牌堆、不结算。
  */
 function playHand(game, current, arg, deps) {
 	const err = checkTurn(game, current, deps)
@@ -108,6 +108,16 @@ function playHand(game, current, arg, deps) {
 	if (idx < 0) { game.log.push('【前奏】该牌不在你的前奏手牌中'); return game }
 
 	hand.splice(idx, 1)
+	/*
+	 * 【军备卡】打出即暗置到响应区（与 nestPlayCard / nestPlayTop 同口）：
+	 * 不进前奏弃牌堆、不写 P.played，否则前奏结束清空时会丢失、正式局看不到。
+	 */
+	if (isPlaceOnPlayCard(id, deps)) {
+		P.stats.played += 1
+		P.play_done[n] = true
+		placeArmament(game, n, id, deps, '')
+		return finishActionPhase(game, deps)
+	}
 	discardOf(game, n).push(id)
 	/* 真正打出的牌 —— 持续卡明置只读这里（弃牌不记） */
 	;(P.played[n] = P.played[n] || []).push(id)
@@ -134,6 +144,13 @@ function playTop(game, current, arg, deps) {
 
 	/* 牌堆顶 = 数组开头（与正式期 draw_cards 的 shift() 同向） */
 	const id = deck.shift()
+	/* 【军备卡】与 playHand 同款：打出即暗置到响应区，不弃置、不记 P.played */
+	if (isPlaceOnPlayCard(id, deps)) {
+		P.stats.played += 1
+		P.play_done[n] = true
+		placeArmament(game, n, id, deps, '前奏牌堆顶的')
+		return finishActionPhase(game, deps)
+	}
 	discardOf(game, n).push(id)
 	/* 同 playHand：真正打出的牌才记 played */
 	;(P.played[n] = P.played[n] || []).push(String(id))
