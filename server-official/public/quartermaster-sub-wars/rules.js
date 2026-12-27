@@ -10495,10 +10495,27 @@ function army_bonus_of(game, nation) {
 	const legacy = (nation === '中国') ? (game.china_army_bonus || 0) : 0
 	return Math.max(b, legacy)
 }
+/*
+ * 【美国军备 US-A3】17214 生产令：空军「后备」= 空军上限 +1（走 add_air_bonus，美国封顶 +1：
+ * 开局 3 → 4），由 unit_cap_ok 与 view.reserve_info 读取；与陆军后备同款、永久生效。
+ */
+const AIR_BONUS_MAX = { '美国': 1 }
+function add_air_bonus(game, nation) {
+	game.air_bonus = game.air_bonus || {}
+	const mx = AIR_BONUS_MAX[nation] != null ? AIR_BONUS_MAX[nation] : 1
+	const cur = game.air_bonus[nation] || 0
+	if (cur >= mx) return cur
+	game.air_bonus[nation] = cur + 1
+	return game.air_bonus[nation]
+}
+function air_bonus_of(game, nation) {
+	return (game.air_bonus && game.air_bonus[nation]) || 0
+}
 function unit_cap_ok(game, nation, type) {
   let cap = (NATION_UNIT_CAPS[nation] && NATION_UNIT_CAPS[nation][type]) || 0
-  /* 陆军「后备」加成（打牌 +1，按国封顶，见 add_army_bonus） */
+  /* 陆军/空军「后备」加成（打牌 +1，按国封顶，见 add_army_bonus / add_air_bonus） */
   if (type === 'army') cap += army_bonus_of(game, nation)
+  if (type === 'air') cap += air_bonus_of(game, nation)
   if (count_pieces(game, { types: [type], nation: nation }) >= cap)
     return { ok: false, reason: nation + ' 的' + ({ army: '陆军', navy: '海军', air: '空军' }[type] || type) + '已达上限（' + cap + '）' }
   return { ok: true }
@@ -17560,6 +17577,20 @@ function rollback_attrition(game, nation, n) {
  * （17708 意大利皇家空军的选择候选） */
 
 /*
+ * 【美国军备 US-A3】17214 生产令：全图可部署某国空军的地区候选。
+ * 复用口径原子 can_deploy_air（air_host_check 载体校验 + 每格 1 支槽位），
+ * 海/陆不限；18016 苏联空军部署与 17214 美国空军部署共用。
+ */
+function air_deploy_candidates(game, nation) {
+	const out = []
+	for (const sid in data.spaces) {
+		const n = Number(sid)
+		if (can_deploy_air(game, nation, n).ok) out.push(n)
+	}
+	return out
+}
+
+/*
  * 【2026-10-09】可【部署或调度】空军的海域候选。
  *
  * 复用既有原子，禁止自己重写遍历：
@@ -19368,12 +19399,7 @@ function _suFacedownCands(game) {
  *   某段无合法目标则跳过；③夺取制空权复用 air_seize_spaces + seize_air（同 17815）。
  */
 function _suAirDeployCands(game) {
-	const out = []
-	for (const sid in data.spaces) {
-		const n = Number(sid)
-		if (can_deploy_air(game, '苏联', n).ok) out.push(n)
-	}
-	return out
+	return air_deploy_candidates(game, '苏联')
 }
 
 function _suAirMoveCands(game) {
@@ -19620,6 +19646,26 @@ RESPONSE_EFFECTS['17213'] = {
 		},
 	},
 	notes: '发起或被发起海战后：在战斗地区建设1支海军',
+}
+
+/*
+ * 【美国军备 US-A3】17214 生产令：摸牌阶段开始时：增加1支空军后备。部署1支空军。
+ * 触发主体 = 美国，时点 = 摸牌阶段开始时（phase_draw 入口派发 on:'draw'）。
+ * 预检：空军后备未封顶或有可部署美国空军的地区；后备先于部署结算（cap 3 → 4）。
+ */
+RESPONSE_EFFECTS['17214'] = {
+	name: '生产令',
+	actor: '美国',
+	trigger: {
+		on: 'draw',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES || !ctx || ctx.nation !== '美国') return false
+			const mx = AIR_BONUS_MAX['美国'] != null ? AIR_BONUS_MAX['美国'] : 1
+			if (air_bonus_of(g, '美国') < mx) return true
+			return air_deploy_candidates(g, '美国').length > 0
+		},
+	},
+	notes: '摸牌阶段开始时：增加1支空军后备。部署1支空军',
 }
 
 const RESPONSE_EFFECT_IMPL = {
@@ -20266,6 +20312,45 @@ const RESPONSE_EFFECT_IMPL = {
 			desc: (r && r.ok !== false)
 				? ('在<' + data.name_of(sp) + '>建设 1 支海军')
 				: ('（建设失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/*
+	 * 【美国军备 US-A3】17214 生产令：摸牌阶段开始时 增加 1 支空军后备；部署 1 支空军。
+	 * ① 空军后备 = 空军上限 +1（add_air_bonus，美国封顶 +1：3 → 4），仅在首次调用时加一次；
+	 * ② 部署候选走 can_deploy_air（air_deploy_candidates）；有候选则返回 pending 等玩家选地区，
+	 *    续打帧（extra.step==='deploy'）只做部署、不重复加后备；
+	 *    无可部署地区时仍结算①并跳过部署。
+	 */
+	'17214': (game, side, ctx, choice, extra) => {
+		extra = extra || {}
+		const baseAir = (NATION_UNIT_CAPS['美国'] && NATION_UNIT_CAPS['美国'].air) || 0
+		let desc1 = extra.desc1 || ''
+		if (extra.step !== 'deploy') {
+			const after = add_air_bonus(game, '美国')
+			desc1 = '美国空军后备+1（上限→' + (baseAir + after) + '）'
+		}
+		const cands = air_deploy_candidates(game, '美国')
+		if (choice === undefined || choice === null) {
+			if (!cands.length)
+				return { ok: true, desc: desc1 + '；没有可部署美国空军的地区，跳过部署' }
+			return {
+				pending: true, kind: 'space',
+				candidates: cands.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《生产令》选择部署美国空军的地区',
+				extra: { step: 'deploy', desc1: desc1 },
+			}
+		}
+		const sp = Number(choice)
+		if (cands.indexOf(sp) < 0)
+			return { ok: false, desc: '（所选地区不能部署美国空军）' }
+		const r = build_piece(game, '美国', 'air', sp)
+		const okDeploy = !!(r && r.ok !== false)
+		return {
+			ok: okDeploy,
+			desc: (desc1 ? desc1 + '；' : '') + (okDeploy
+				? ('在<' + data.name_of(sp) + '>部署 1 支美国空军')
+				: ('（部署失败：' + ((r && r.reason) || '') + '）')),
 		}
 	},
 
@@ -22421,6 +22506,19 @@ function response_reconcile_active(game) {
 			 * （早先推进到一半时开出了响应窗口，见 advance_italy_chain 的守卫） */
 			resume_italy_chain(game)
 		}
+	}
+	/*
+	 * 【美国军备 US-A3】17214 生产令：摸牌阶段开始时的响应窗口全部结算完毕，
+	 * 续跑被延后的补牌（含英国抽牌后技能 / 摸牌阶段结束 armed 窗口）。
+	 * 守卫与响应栈清空同口径：无活动帧、无派生队列、无延期帧、无挂起/进行中战斗。
+	 */
+	if (game.pending_draw_start && !top_response_frame(game) &&
+		!(game.response_queue || []).length && !game.pending_battle &&
+		!(game.battle_in_progress || 0) &&
+		!(game.deferred_response_stack || []).length && !game.pending_status_ask) {
+		const _drawNation = game.pending_draw_start
+		game.pending_draw_start = null
+		phase_draw(game, _drawNation, { __afterDrawStart: true })
 	}
 	/*
 	 * 【17217 自由轮】延迟激活英国建设委托：仅当响应栈真正清空、无挂起战斗/延期帧时。
@@ -29633,7 +29731,22 @@ function phase_discard(game, nation) {
  * 摸牌阶段（easy_rule 二.7）：把【手牌补到 7 张】（不是固定抓 2 张）。
  * 牌库耗尽则不再补牌（弃牌堆不洗回，deck-out 规则，与 attrition_cards 同口径）。
  */
-function phase_draw(game, nation) {
+function phase_draw(game, nation, opts) {
+	opts = opts || {}
+	/*
+	 * 【美国军备 US-A3】17214 生产令：摸牌阶段开始时派发响应栈（on:'draw'）。
+	 * 若压入了响应帧（有军备/响应可发动），先不补牌 —— 军备代价「弃1张手牌」
+	 * 必须在补牌之前结算（否则先摸到 7 张再弃 1 张，手牌数口径就错了）。
+	 * 记 pending_draw_start，待响应栈/延期栈/挂起战斗全部清空后由
+	 * response_reconcile_active 以 { __afterDrawStart:true } 续跑本函数补牌。
+	 */
+	if (!opts.__afterDrawStart) {
+		const pushed = request_responses(game, 'draw', { nation }, false)
+		if (pushed && pushed.length) {
+			game.pending_draw_start = nation
+			return
+		}
+	}
 	const need = HAND_LIMIT - (game.hands[nation] || []).length
 	if (need <= 0) {
 		game.phase_note = nation + ' 摸牌阶段：手牌已有 ' +
@@ -32763,7 +32876,7 @@ exports.view = function (state, current) {
 			return m
 		})(),
 		/* 【2026-10-18】各国"陆/海/空 后备"与"剩余可建容量"：全部实时取自真实数据，绝不硬编码。
-		 *   cap      = NATION_UNIT_CAPS[国][兵种] + (陆军 ? army_bonus_of : 0)  （含陆军后备加成）
+		 *   cap      = NATION_UNIT_CAPS[国][兵种] + (陆军 ? army_bonus_of : 0) + (空军 ? air_bonus_of : 0)  （含陆/空军后备加成）
 		 *   deployed = count_pieces({ types:[兵种], nation:国 })               （场上真实已部署）
 		 *   remaining= cap - deployed                                          （真实剩余可建容量，按陆/海/空区分）
 		 *   total    = 三兵种 remaining 之和                                   （明确标注"总数"） */
@@ -32780,7 +32893,7 @@ exports.view = function (state, current) {
 				let total = 0
 				for (const t of BRANCHES) {
 					const base = (NATION_UNIT_CAPS[n] && NATION_UNIT_CAPS[n][t]) || 0
-					const eff = base + (t === 'army' ? army_bonus_of(game, n) : 0)
+					const eff = base + (t === 'army' ? army_bonus_of(game, n) : t === 'air' ? air_bonus_of(game, n) : 0)
 					const dep = count_pieces(game, { types: [t], nation: n })
 					cap[t] = eff
 					deployed[t] = dep
@@ -43197,6 +43310,8 @@ if (typeof module !== 'undefined') {
 		unit_cap_ok,
 		add_army_bonus,
 		army_bonus_of,
+		add_air_bonus,
+		air_bonus_of,
 		RESPONSE_EFFECT_IMPL,
 		/* 【2026-10-12】响应队列收尾 / 延期步骤提升（15431 建设后回来继续陆战） */
 		response_reconcile_active,
