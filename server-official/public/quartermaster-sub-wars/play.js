@@ -10443,6 +10443,25 @@ function update_prelude_ui() {
 		if (tEl) tEl.classList.add('hide')
 		if (hEl) hEl.style.display = 'none'      /* 该块默认 inline style 隐藏 */
 		if (dEl) dEl.classList.add('hide')
+		/*
+		 * 【前奏结束】清理前奏专属的临时 UI 与本地状态：
+		 * 原实现只隐藏上面三块就 return，导致 #prelude_resolve_box 的
+		 * “进入卡牌阶段”按钮留在正式局面板里，必须刷新页面才消失。
+		 * 仅前奏对象存在时清理；Standard 局 view.prelude == null 不受影响。
+		 */
+		if (P) {
+			const resolveBox = document.getElementById('prelude_resolve_box')
+			if (resolveBox) resolveBox.classList.add('hide')
+			const peekModal = document.getElementById('prelude_peek_modal')
+			if (peekModal) peekModal.classList.add('hide')
+			const deckList = document.getElementById('prelude_deck_list')
+			if (deckList) deckList.classList.add('hide')
+			prelude_deck_panel_open = false
+			clear_own_ask_box('prelude_choice')
+			clear_own_ask_box('prelude_pick_space')
+			prelude_cost_picked = []
+			prelude_swap_mode = false
+		}
 		return
 	}
 

@@ -103,8 +103,8 @@ console.log('=== 4) 客户端与版本串静态守卫 ===')
 	const playHtml = fs.readFileSync(path.join(mod, 'play.html'), 'utf8')
 	ok(playJs.indexOf('pd.seg2Text') >= 0 && playJs.indexOf('第二段效果：') >= 0,
 		'play.js 渲染第二段效果文本')
-	ok(playHtml.indexOf('play.js?v=20261227a') >= 0,
-		'play.html 版本串已 bump 到 20261227a')
+	ok(playHtml.indexOf('play.js?v=20261227b') >= 0,
+		'play.html 版本串已 bump 到 20261227b')
 }
 
 console.log('')
