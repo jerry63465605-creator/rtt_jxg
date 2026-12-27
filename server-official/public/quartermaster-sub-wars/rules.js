@@ -19687,6 +19687,29 @@ RESPONSE_EFFECTS['17215'] = {
 	notes: '计分阶段开始时：中国发起1次陆战',
 }
 
+/*
+ * 【美国军备 US-A5】17216 花园口决堤：敌方国家在<中国东部>建设或征召陆军后：消灭该陆军。
+ * 与 18318 越南独立同盟会完全同构（仅换国别/地区）；build/recruit 两个时点同时监听，
+ * 消灭【触发的那一支】（ctx.piece_id，由 build_piece / recruit_piece 派发点提供），
+ * 不取候选第一个，避免同格已有旧占领军时杀错目标。
+ */
+RESPONSE_EFFECTS['17216'] = {
+	name: '花园口决堤',
+	actor: '美国',
+	trigger: {
+		on: ['build', 'recruit'],
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES || !ctx) return false
+			if (ctx.type !== 'army') return false
+			const sp = space_id_of('中国东部')
+			if (sp == null || ctx.space == null) return false
+			if (Number(ctx.space) !== Number(sp)) return false
+			return faction_of_nation(ctx.nation) !== ALLIES
+		},
+	},
+	notes: '敌方国家在<中国东部>建设或征召陆军后：消灭该陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -20394,6 +20417,23 @@ const RESPONSE_EFFECT_IMPL = {
 			desc: (r && r.ok !== false)
 				? ('中国在<' + data.name_of(sp) + '>发起 1 次陆战')
 				: ('（陆战未发动：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 【美国军备 US-A5】17216 花园口决堤：消灭敌方刚在<中国东部>建设/征召的陆军（照 18318）。 */
+	'17216': (game, side, ctx) => {
+		const sp = space_id_of('中国东部')
+		if (sp == null) return { ok: false, desc: '（找不到<中国东部>）' }
+		const pid = (ctx && ctx.piece_id) ? ctx.piece_id : null
+		if (!pid || game.location[pid] == null)
+			return { ok: false, desc: '（目标陆军已不在场）' }
+		const vName = piece_candidate_label(game, pid)
+		const r = eliminate_piece(game, '美国', Number(sp), pid, { type: 'army' })
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('在<中国东部>消灭 ' + vName)
+				: ('（消灭失败：' + ((r && r.reason) || '') + '）'),
 		}
 	},
 
