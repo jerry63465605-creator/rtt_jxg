@@ -40,7 +40,11 @@ function allies(g) { return g.score.allies || 0 }
 ln('=== 0) 结构与进牌堆 ===')
 {
 	const g = fresh()
-	const usAll = (g.prelude.decks[US] || []).concat(g.prelude.hands[US] || []).map(String)
+	/* 牌堆/手牌合起来判"进牌堆"：fresh() 会覆写 prelude.hands[US]，故以初始 setup 为准
+	 * （新增 ARMAMENT 会改变前奏牌堆洗牌结果，原断言只看 fresh() 之后的牌堆+手牌会误报） */
+	const g0 = rules.setup(20261127, 'Episode 2', {})
+	const usAll = (g0.prelude.decks[US] || []).concat(g0.prelude.hands[US] || [],
+		g.prelude.decks[US] || [], g.prelude.hands[US] || []).map(String)
 	for (const id of ['17202', '17203']) {
 		ok(!!EFFECTS[id], id + ' 有 DSL 条目')
 		ok(EFFECTS[id].seg1 && !EFFECTS[id].seg2, id + ' 单段（无 seg2）')

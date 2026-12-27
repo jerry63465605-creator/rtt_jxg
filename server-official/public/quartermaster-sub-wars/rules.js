@@ -19668,6 +19668,25 @@ RESPONSE_EFFECTS['17214'] = {
 	notes: '摸牌阶段开始时：增加1支空军后备。部署1支空军',
 }
 
+/*
+ * 【美国军备 US-A4】17215 国民革命军：计分阶段开始时：中国发起1次陆战。
+ * 触发主体 = 美国（美国计分阶段开始时），执行方 = 中国；玩家选合法陆战目标。
+ * 候选与预检同源：step_space_candidates(game,'中国',{op:'battle',kind:'land'},{})。
+ * 参考实现：14922 古德里安（德国计分阶段开始时发起1次陆战，玩家选地区）。
+ */
+RESPONSE_EFFECTS['17215'] = {
+	name: '国民革命军',
+	actor: '美国',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES || !ctx || ctx.nation !== '美国') return false
+			return step_space_candidates(g, '中国', { op: 'battle', kind: 'land' }, {}).length > 0
+		},
+	},
+	notes: '计分阶段开始时：中国发起1次陆战',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -20351,6 +20370,30 @@ const RESPONSE_EFFECT_IMPL = {
 			desc: (desc1 ? desc1 + '；' : '') + (okDeploy
 				? ('在<' + data.name_of(sp) + '>部署 1 支美国空军')
 				: ('（部署失败：' + ((r && r.reason) || '') + '）')),
+		}
+	},
+
+	/* 【美国军备 US-A4】17215 国民革命军：中国发起 1 次陆战（照 14922，执行方改为中国）。 */
+	'17215': (game, side, ctx, choice) => {
+		const nat = '中国'
+		if (choice === undefined || choice === null) {
+			const cands = step_space_candidates(game, nat, { op: 'battle', kind: 'land' }, {})
+			if (!cands.length) return { ok: false, desc: '（没有可发起陆战的地区）' }
+			return {
+				pending: true, kind: 'space',
+				candidates: cands.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《国民革命军》选择由中国发起陆战的地区',
+			}
+		}
+		const sp = Number(choice)
+		const inits = battle_initiators(game, nat, sp)
+		if (!inits.length) return { ok: false, desc: '（所选地区无法由中国发起陆战）' }
+		const r = do_battle(game, nat, sp, null, 'land', { from: inits[0].id })
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('中国在<' + data.name_of(sp) + '>发起 1 次陆战')
+				: ('（陆战未发动：' + ((r && r.reason) || '') + '）'),
 		}
 	},
 
