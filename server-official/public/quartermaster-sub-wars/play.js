@@ -704,9 +704,15 @@ function update_prelude_choice_box() {
 		}
 	})
 
+	const isSeg2 = !!pd.seg2Ask
+	const seg2Line = isSeg2 && pd.seg2Text ? ('第二段效果：' + pd.seg2Text) : ''
 	render_ask_box(
-		'二选一 · 《' + (pd.name || '') + '》',
-		pd.label + (opts.length ? '' : '（无可选项）'),
+		isSeg2
+			? ('是否执行第二段 · 《' + (pd.name || '') + '》')
+			: ('二选一 · 《' + (pd.name || '') + '》'),
+		(seg2Line ? (seg2Line + '\n') : '') +
+			(pd.label || '') +
+			(opts.length ? '' : '（无可选项）'),
 		opts
 	)
 }

@@ -10,6 +10,30 @@
 const { CARD_BY_ID } = require('../cards.js')
 const { canAct } = require('./engine.js')
 
+/*
+ * 【seg2 发动提示】读取卡面第二段效果文本。
+ * 卡面完整文案在 cards.js；绝大多数卡以第一段的「。」分隔第二段，
+ * 下面 7 张因第一段含多句/无句号分隔/带“否则/若之前或此次未打出”等，显式指定第二段原文。
+ */
+const SEG2_TEXT_OVERRIDES = {
+	'11306': '[除非美国弃置1张手牌] 获得3分。',
+	'11307': '[若之前或此次未打出] 苏联损耗3张前奏牌。',
+	'17201': '[除非任一敌方国家弃置1张手牌] 美国结束中立。',
+	'17206': '[弃置1张手牌] 检视前奏牌堆，选择并打出1张[大萧条]。',
+	'18008': '[若之前或此次未打出] 意大利损耗3张前奏牌。',
+	'18011': '[弃置1张手牌] <中国西部>成为对中国的补给点。',
+	'18406': '[否则弃置1张手牌] 增加1支陆军后备。',
+}
+function seg2TextOf(cardId) {
+	const raw = String(cardId == null ? '' : cardId)
+	const face = raw.indexOf('#') >= 0 ? raw.split('#')[0] : raw
+	if (SEG2_TEXT_OVERRIDES[face]) return SEG2_TEXT_OVERRIDES[face]
+	const c = CARD_BY_ID[face] || CARD_BY_ID[raw] || null
+	const text = (c && c.text) ? String(c.text) : ''
+	const i = text.indexOf('。')
+	return i >= 0 ? text.slice(i + 1).trim() : text.trim()
+}
+
 function cardInfo(id) {
 	if (id == null) return null
 	/* 正式手牌是【实例 id】（如 15315#1），查表要用面 id */
@@ -251,7 +275,7 @@ function buildView(game, nation, deps) {
 			}
 
 			if (pd.kind === 'choice') {
-				return {
+				const out = {
 					kind: 'choice',
 					cardId: pd.cardId,
 					name: nameOfCard,
@@ -265,6 +289,12 @@ function buildView(game, nation, deps) {
 						}
 					}),
 				}
+				/* seg2 发动询问：附带第二段效果文本，供客户端展示（普通 choice 不带） */
+				if (pd.seg2Ask) {
+					out.seg2Ask = true
+					out.seg2Text = seg2TextOf(pd.cardId)
+				}
+				return out
 			}
 
 			return {
@@ -314,4 +344,4 @@ function buildView(game, nation, deps) {
 	}
 }
 
-module.exports = { buildView }
+module.exports = { buildView, seg2TextOf }
