@@ -16999,12 +16999,14 @@ function is_armed_hand_card(card_id) {
  *   ③ 付得起代价（损耗看牌库；弃置看符合类型的手牌够不够）
  * —— "没把握就不问"，否则会出现"弹了框、点了却什么都没发生"。
  */
-function guard_card_candidates(game, victim, attacker, space, kind) {
+function guard_card_candidates(game, victim, attacker, space, kind, attacker_piece) {
 	const owner = game.piece_nation[victim]
 	if (!owner) return []
 	const ctx = {
 		nation: owner, space: space, kind: kind,
 		piece: victim, attacker: attacker,
+		/* 【14909】敌方陆军发起单位（由调用方传入本场战斗记录的 opt.from） */
+		attacker_piece: (attacker_piece != null ? attacker_piece : null),
 	}
 	const out = []
 	for (const cid of (game.hands[owner] || [])) {
@@ -18528,6 +18530,39 @@ RESPONSE_EFFECTS['14919'] = {
 			return !!vn && faction_of_nation(vn) === AXIS
 		},
 	},
+}
+
+/*
+ * 【军备卡 14909】88mm 防空炮
+ * 卡面：德国陆军被攻击时：使其在本次战斗中不会被移除，然后消灭发起该陆战的敌方陆军。
+ *
+ * 口径（玩家确认）：
+ *   · 仅限【敌方陆军发起单位】发起的陆战；
+ *   · 受击方必须是德国陆军；
+ *   · 保护只作用于该支受击陆军、只到本次战斗结束（battleOnly）；
+ *   · 保护后消灭本场记录的发起单位，由保护卡结算分支在战斗重放完成后执行。
+ */
+RESPONSE_EFFECTS['14909'] = {
+	name: '88mm 防空炮',
+	actor: '德国',
+	suspend: true,
+	trigger: {
+		on: 'piece_attacked',
+		filter: (g, ct, side) => {
+			if (side !== AXIS || !ct) return false
+			if (ct.kind !== 'land') return false
+			const pid = ct.piece
+			if (!pid || g.location[pid] == null) return false
+			if (g.piece_nation[pid] !== '德国' || g.piece_type[pid] !== 'army') return false
+			const ap = ct.attacker_piece
+			if (!ap || g.location[ap] == null) return false
+			if (g.piece_type[ap] !== 'army') return false
+			const an = g.piece_nation[ap]
+			if (!an) return false
+			return faction_of_nation(an) !== AXIS
+		},
+	},
+	notes: '德国陆军被敌方陆军发起的陆战攻击时：使其在本次战斗中不会被移除，然后消灭该敌方陆军发起单位',
 }
 
 /* ---- 批次 5：战斗类（照抄日本 15428 / 15419 / 15431 的实现范式）---- */
@@ -20235,6 +20270,30 @@ const RESPONSE_EFFECT_IMPL = {
 			/* 不加 battleOnly：卡面写的是"本回合内" */
 		})
 		return { ok: true, desc: vn + ' 的陆军在本回合内不会被移除' }
+	},
+
+	/* 【军备卡 14909】88mm 防空炮：本次战斗保护受击德国陆军；发起敌方陆军由结算分支在战斗重放后消灭。 */
+	'14909': (game, side, ctx) => {
+		const pid = ctx && ctx.piece
+		if (!pid || game.location[pid] == null)
+			return { ok: true, skip: true, desc: '目标德国陆军不存在' }
+		if (game.piece_nation[pid] !== '德国' || game.piece_type[pid] !== 'army')
+			return { ok: true, skip: true, desc: '目标不是德国陆军' }
+		register_modifier(game, {
+			key: 'protect',
+			piece: pid,
+			nation: '德国',
+			type: 'army',
+			spaces: [game.location[pid]],
+			untilTurn: game.turn,
+			/* 「本次战斗中」：只保护本场战斗，结束即清 */
+			battleOnly: true,
+		})
+		return {
+			ok: true,
+			desc: '该德国陆军在本次战斗中不会被移除',
+			after_replay: { eliminate_attacker: (ctx && ctx.attacker_piece) || null },
+		}
 	},
 
 	/* 【军备卡 14910】俾斯麦级：选海域发起 1 次海战（照 15428）。 */
@@ -25639,7 +25698,12 @@ function do_battle_inner(game, nation, space, target_piece, kind, opt) {
 	 * 未指定时沿用旧行为（自动找一支相邻的合格单位）。
 	 */
 	const from = opt && opt.from
-	if (from != null) {
+	/*
+	 * 【14909】保护卡结算重放时，若记录的发起单位已离场：
+	 * 本场战斗已成立且保护已生效，跳过发起单位校验完成结算（不重新挑选发起单位）。
+	 */
+	const _initiatorGone = !!(opt && opt.initiator_gone)
+	if (from != null && !_initiatorGone) {
 		const fp = game.location[from]
 		if (fp == null || game.piece_nation[from] !== nation)
 			return { ok: false, reason: '指定的发起单位不在版图上或不属于本国' }
@@ -25658,14 +25722,16 @@ function do_battle_inner(game, nation, space, target_piece, kind, opt) {
 	}
 
 	let adjacent = false
-	for (const nb of nbrs) {
-		for (const p of pieces_on(game, nb)) {
-			if (canInitiate(p)) { adjacent = true; break }
+	if (!_initiatorGone) {
+		for (const nb of nbrs) {
+			for (const p of pieces_on(game, nb)) {
+				if (canInitiate(p)) { adjacent = true; break }
+			}
+			if (adjacent) break
 		}
-		if (adjacent) break
 	}
 	/* 指定了 from 且已通过全部校验时，相当于"确实有合格发起单位" */
-	if (from != null) adjacent = true
+	if (from != null || _initiatorGone) adjacent = true
 	if (!adjacent)
 		return {
 			ok: false,
@@ -25928,7 +25994,7 @@ function do_battle_inner(game, nation, space, target_piece, kind, opt) {
 		 }
 
 		if (!opt.guard_done) {
-			const gc = guard_card_candidates(game, victim, nation, space, kind)
+			const gc = guard_card_candidates(game, victim, nation, space, kind, (opt.from || null))
 		if (gc.length) {
 			const gDef = delegate_of_nation(vNation)
 			set_pending_battle(game, {
@@ -36815,6 +36881,8 @@ function action_resolve_battle(game, side, current, arg) {
 				return game
 			}
 			const want = (arg && arg.guard != null) ? arg.guard : null
+			/* 【14909】保护卡 impl 可返回 after_replay 标记，由本分支在战斗重放后处理 */
+			let _afterReplay = null
 			if (want != null) {
 				const entry = (pb.guard_cards || []).find(x => x.card_id === want)
 				if (!entry) {
@@ -36877,12 +36945,15 @@ function action_resolve_battle(game, side, current, arg) {
 				let r = null
 				if (fromResponse) {
 					const impl = RESPONSE_EFFECT_IMPL[String(inst_card_id(want))]
-					r = impl
+					const _implResult = impl
 						? impl(game, entry.owner_side || faction_of_nation(owner), {
 							nation: owner, space: pb.space, kind: pb.kind,
 							piece: pb.victim, attacker: pb.attacker,
+							attacker_piece: pb.attacker_piece || null,
 						})
 						: null
+					r = _implResult
+					_afterReplay = (_implResult && _implResult.after_replay) || null
 				} else {
 					const eff = ECHO_EFFECTS[String(inst_card_id(want))]
 					r = (eff && eff.armed && eff.armed.run)
@@ -36919,15 +36990,29 @@ function action_resolve_battle(game, side, current, arg) {
 			} else {
 				game.log.push('【' + pb.defender_nation + '】不使用保护卡')
 			}
-			/* 重放这一战：protect 已生效时 is_protected() 会挡下移除 */
+			/*
+			 * 重放这一战：protect 已生效时 is_protected() 会挡下移除。
+			 * 【14909】若 impl 声明 after_replay.eliminate_attacker：
+			 *   ① 受击陆军已被保护，跳过空军代受/抵消挂起，确保本场同步结算；
+			 *   ② 重放成功后精确消灭记录的敌方陆军发起单位。
+			 */
+			const _needPostReplay = !!(_afterReplay && _afterReplay.eliminate_attacker !== undefined)
 			game.pending_battle = null
 			/* B34：guard 已表态，记账后全量带出本场已问窗口 */
 			mark_battle_asked(game, pb, 'guard')
+			const _replayExtra = {
+				/* resume：跳掉"被攻击"类钩子，避免重放被当成又打了一场 */
+				resume: true,
+			}
+			if (_needPostReplay) {
+				_replayExtra.defend_air = null
+				_replayExtra.declined_defend_air = true
+				if (_afterReplay.eliminate_attacker == null ||
+					game.location[_afterReplay.eliminate_attacker] == null)
+					_replayExtra.initiator_gone = true
+			}
 			const r = do_battle(game, pb.attacker, pb.space, pb.victim, pb.kind || 'land',
-				battle_replay_opt(game, pb, {
-					/* resume：跳掉"被攻击"类钩子，避免重放被当成又打了一场 */
-					resume: true,
-				}))
+				battle_replay_opt(game, pb, _replayExtra))
 			if (!r.ok) {
 				/* 参数不合法：把挂起放回去，让防守方重选 */
 				set_pending_battle(game, pb)
@@ -36936,6 +37021,26 @@ function action_resolve_battle(game, side, current, arg) {
 			}
 			battle_reconcile_active(game)
 			game.log.push(battle_desc(r, pb.space, '战斗'))
+			if (_needPostReplay) {
+				const _aId = _afterReplay.eliminate_attacker
+				const _aEntry = (pb.guard_cards || []).find(x => x.card_id === want)
+				const _byNation = (_aEntry && _aEntry.nation) || '德国'
+				if (_aId == null || game.location[_aId] == null) {
+					game.log.push('【88mm 防空炮】发起单位已不在场，跳过消灭')
+				} else if (game.piece_type[_aId] !== 'army' ||
+					!game.piece_nation[_aId] ||
+					faction_of_nation(game.piece_nation[_aId]) === faction_of_nation(_byNation)) {
+					game.log.push('【88mm 防空炮】发起单位不是敌方陆军，跳过消灭')
+				} else {
+					const _aNation = game.piece_nation[_aId]
+					const _kr = eliminate_piece(game, _byNation, Number(game.location[_aId]), _aId, { type: 'army' })
+					if (_kr && _kr.ok !== false) {
+						game.log.push('【88mm 防空炮】消灭发起陆战的 ' + _aNation + ' 陆军')
+					} else {
+						game.log.push('【88mm 防空炮】未能消灭发起单位：' + ((_kr && _kr.reason) || ''))
+					}
+				}
+			}
 			return game
 		}
 

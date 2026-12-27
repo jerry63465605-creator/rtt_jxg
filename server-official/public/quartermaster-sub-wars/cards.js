@@ -1578,7 +1578,7 @@ const CARDS = [
   "name": "88mm 防空炮",
   "type": "ARMAMENT",
   "ops": null,
-  "text": "德国陆军被攻击时：对发起攻击的陆军发起1次陆战。",
+  "text": "德国陆军被攻击时：使其在本次战斗中不会被移除，然后消灭发起该陆战的敌方陆军。",
   "img": "sheet149_r0_c9.png",
   "nation": "德国"
  },
