@@ -6942,10 +6942,55 @@ function offer_uk_build_delegate(game, fromNation) {
 		idx: 0,
 		skipped: [],          /* 被玩家显式放弃的兵种（附原因），仅用于日志/UI */
 		return_nation: fromNation || game.current_nation,
+		source: '17526',
 	}
 	game.current_nation = '英国'
 	game.log.push('【民主兵工厂】美国打出：挂起让权【英国】—— 请英国先选择建造顺序（先海军 / 先陆军）')
 	return true
+}
+
+/*
+ * 【17217 自由轮】单步「英国建设 1 支陆军」委托（复用 uk_build_delegate 状态机）。
+ * 与 17526 的区别：无 order 阶段、只有 army 一步；仍支持 arg.forgo 用 15341/15342 替换。
+ */
+function offer_uk_build_army_delegate(game, fromNation) {
+	if (game.uk_build_delegate) return false
+	game.uk_build_delegate = {
+		nation: '英国',
+		stage: 'build',
+		order: ['army'],
+		idx: 0,
+		skipped: [],
+		return_nation: fromNation || game.current_nation,
+		source: '17217',
+	}
+	game.current_nation = '英国'
+	game.log.push('【自由轮】触发：让权【英国】建设 1 支陆军（可用《澳大利亚劳管局》等替换）')
+	return true
+}
+
+/* 委托来源卡名 -> 日志前缀（17526→【民主兵工厂】 / 17217→【自由轮】） */
+function uk_build_log_tag(dg) {
+	const src = (dg && dg.source) || '17526'
+	const c = inst_card(src)
+	return '【' + ((c && c.name) || '民主兵工厂') + '】'
+}
+
+/* 委托期英国桌面可用的「放弃建设陆军」替换状态卡（实例 id 列表）。
+ * 与 view.forgo_cards / resolve_uk_build_delegate 的 forgo 分支同源。 */
+function uk_forgo_ids(game, nation) {
+	const out = []
+	for (const cid of (game.table[nation] || [])) {
+		const cfg = status_config_of(cid)
+		const tr = cfg && cfg.trigger
+		if (!tr || !(tr.cost && tr.cost.forgo_build_army)) continue
+		if (!status_active(game, cid, nation)) continue
+		const trUsed = tr.once_per_turn && game.status_used &&
+			game.status_used[String(cid)] === freq_key(game)
+		if (trUsed) continue
+		out.push(cid)
+	}
+	return out
 }
 
 /* 当前 stage 下"正在建的那一支"的兵种类型（order 阶段返回 null） */
@@ -6970,10 +7015,11 @@ function finish_uk_build_delegate(game) {
 	game.uk_build_delegate = null
 	/* 归还操作权给原行动国（美国）：it_delegate 同款只还 current_nation（active 从未翻） */
 	if (dg && dg.return_nation) game.current_nation = dg.return_nation
-	game.log.push('【民主兵工厂】英国建设委托结束（已完成或自动跳过）')
-	/* 17526 是★卡：委托链结束按★卡结算口径，向美国弹出《大萧条的余波》弃牌窗口 + 国家技能窗口。
-	   仿 17535《租借法案》先例；一回合一次/付得起/有得打 由内部 guard 保证。 */
-	after_card_resolved(game, dg ? dg.return_nation : '美国', '17526')
+	game.log.push(uk_build_log_tag(dg) + '英国建设委托结束（已完成或自动跳过）')
+	/* 仅 17526 是★卡：委托链结束按★卡结算口径，向美国弹出《大萧条的余波》弃牌窗口 + 国家技能窗口。
+	   17217 为军备卡，结算已由 trigger_response 的 after_card_resolved 处理，不在此重复。 */
+	if (!dg || (dg.source || '17526') === '17526')
+		after_card_resolved(game, dg ? dg.return_nation : '美国', '17526')
 }
 
 /*
@@ -6989,7 +7035,7 @@ function uk_build_step_done(game) {
 	if (dg.idx >= dg.order.length) { finish_uk_build_delegate(game); return }
 	const nxt = dg.order[dg.idx]
 	if (!uk_build_places(game, dg.nation, nxt).length)
-		game.log.push('【民主兵工厂】当前无处建设' + piece_type_zh(nxt) + '（可点「放弃该兵种」）')
+		game.log.push(uk_build_log_tag(dg) + '当前无处建设' + piece_type_zh(nxt) + '（可点「放弃该兵种」）')
 	refresh(game)
 }
 
@@ -7148,18 +7194,20 @@ function finish_su_build_delegate(game) {
 function resolve_uk_build_delegate(game, arg) {
 	const dg = game.uk_build_delegate
 	if (!dg) return
+	const tag = uk_build_log_tag(dg)
+	const single = (dg.order && dg.order.length === 1)
 
 	/* ---------- 第 1 步：选建造顺序（参考 17532 战区移动的 arg.choice） ---------- */
 	if (dg.stage === 'order') {
 		const first = arg && arg.first
 		if (first !== 'navy' && first !== 'army') {
-			game.log.push('【民主兵工厂】请先选择建造顺序：先海军 或 先陆军')
+			game.log.push(tag + '请先选择建造顺序：先海军 或 先陆军')
 			return
 		}
 		dg.order = (first === 'navy') ? ['navy', 'army'] : ['army', 'navy']
 		dg.stage = 'build'
 		dg.idx = 0
-		game.log.push('【民主兵工厂】英国选择建造顺序：先' + piece_type_zh(dg.order[0]) +
+		game.log.push(tag + '英国选择建造顺序：先' + piece_type_zh(dg.order[0]) +
 			'、后' + piece_type_zh(dg.order[1]))
 		refresh(game)
 		return
@@ -7174,18 +7222,18 @@ function resolve_uk_build_delegate(game, arg) {
 	if (arg && arg.skip) {
 		const spots = uk_build_places(game, dg.nation, cur)
 		if (spots.length) {
-			game.log.push('【民主兵工厂】英国当前仍有可建地，不能放弃建设' + zh)
+			game.log.push(tag + '英国当前仍有可建地，不能放弃建设' + zh)
 			return
 		}
 		dg.skipped.push(cur)
-		game.log.push('【民主兵工厂】英国放弃建设' + zh + '（当前全图无处可建）')
+		game.log.push(tag + '英国放弃建设' + zh + '（当前全图无处可建）')
 		uk_build_step_done(game)
 		return
 	}
 
 	/*
 	 * 【本体 #2 / 17526】用 15341《澳大利亚劳管局》/ 15342《印度宣布参战》
-	 * 替换「建设 1 支陆军」这一步。
+	 * 替换「建设 1 支陆军」这一步。（17217 自由轮复用同一替换通道）
 	 *
 	 * 玩家口径：替换 = 放弃这次打出《建设陆军》（英国本就没打出这张卡，
 	 * 与 activate_status 的「无 build_card -> 不扣手牌、不占名额」预留口径一致），
@@ -7196,7 +7244,7 @@ function resolve_uk_build_delegate(game, arg) {
 	 */
 	if (arg && arg.forgo) {
 		if (cur !== 'army') {
-			game.log.push('【民主兵工厂】替换建设只适用于陆军步')
+			game.log.push(tag + '替换建设只适用于陆军步')
 			return
 		}
 		const cid = String(arg.forgo)
@@ -7204,24 +7252,24 @@ function resolve_uk_build_delegate(game, arg) {
 		const inst = tab.find(x => String(x) === cid) ||
 			tab.find(x => String(x).split('#')[0] === cid)
 		if (!inst || !status_active(game, inst, dg.nation)) {
-			game.log.push('【民主兵工厂】所选替换状态卡不在英国桌面或未生效')
+			game.log.push(tag + '所选替换状态卡不在英国桌面或未生效')
 			return
 		}
 		const cfg = status_config_of(inst)
 		const tr = cfg && cfg.trigger
 		if (!tr || !(tr.cost && tr.cost.forgo_build_army)) {
-			game.log.push('【民主兵工厂】所选卡不是「放弃建设陆军」状态卡')
+			game.log.push(tag + '所选卡不是「放弃建设陆军」状态卡')
 			return
 		}
 		const usedKey = String(inst)
 		if (tr.once_per_turn && game.status_used &&
 			game.status_used[usedKey] === freq_key(game)) {
-			game.log.push('【民主兵工厂】该替换状态卡本回合已发动')
+			game.log.push(tag + '该替换状态卡本回合已发动')
 			return
 		}
 		const r = run_status_effect(game, dg.nation, inst, tr, {}, null)
 		if (!r || !r.ok) {
-			game.log.push('【民主兵工厂】替换效果未成立：' + ((r && r.reason) || '未知'))
+			game.log.push(tag + '替换效果未成立：' + ((r && r.reason) || '未知'))
 			return
 		}
 		if (tr.once_per_turn) {
@@ -7229,29 +7277,29 @@ function resolve_uk_build_delegate(game, arg) {
 			game.status_used[usedKey] = freq_key(game)
 		}
 		const cObj = inst_card(inst)
-		game.log.push('【民主兵工厂】英国用《' + ((cObj && cObj.name) || cid) +
-			'》替换建设陆军：该步视为已建造，按原顺序继续（' +
-			(r.desc || '已征召') + '）')
+		game.log.push(tag + '英国用《' + ((cObj && cObj.name) || cid) +
+			'》替换建设陆军：该步视为已建造' + (single ? '' : '，按原顺序继续') +
+			'（' + (r.desc || '已征召') + '）')
 		uk_build_step_done(game)
 		return
 	}
 
 	const sp = arg && arg.space
-	if (sp == null) { game.log.push('【民主兵工厂】请选择建设' + zh + '的地区'); return }
+	if (sp == null) { game.log.push(tag + '请选择建设' + zh + '的地区'); return }
 	const tgt = Number(sp)
 	/* 兼容客户端仍传 build：与当前顺序不符时明确拒绝，避免"建了不该建的那支" */
 	const reqB = arg && arg.build
 	if (reqB && reqB !== cur) {
-		game.log.push('【民主兵工厂】当前按顺序应建设' + zh + '（顺序第 ' +
-			(dg.idx + 1) + '/' + dg.order.length + ' 步）')
+		game.log.push(tag + '当前应建设' + zh +
+			(single ? '' : ('（顺序第 ' + (dg.idx + 1) + '/' + dg.order.length + ' 步）')))
 		return
 	}
 	const chk = can_build_at(game, dg.nation, tgt, cur)
-	if (!chk.ok) { game.log.push('【民主兵工厂】' + data.name_of(tgt) + ' 无法建设' + zh + '：' + chk.reason); return }
+	if (!chk.ok) { game.log.push(tag + data.name_of(tgt) + ' 无法建设' + zh + '：' + chk.reason); return }
 	const r = build_piece(game, dg.nation, cur, tgt)
-	if (!r.ok) { game.log.push('【民主兵工厂】执行失败：' + r.reason); return }
-	game.log.push('【民主兵工厂】英国在' + data.name_of(tgt) + '建设1支' + zh +
-		'（顺序 ' + (dg.idx + 1) + '/' + dg.order.length + '）')
+	if (!r.ok) { game.log.push(tag + '执行失败：' + r.reason); return }
+	game.log.push(tag + '英国在' + data.name_of(tgt) + '建设1支' + zh +
+		(single ? '' : ('（顺序 ' + (dg.idx + 1) + '/' + dg.order.length + '）')))
 	uk_build_step_done(game)
 }
 
@@ -19490,6 +19538,65 @@ RESPONSE_EFFECTS['11316'] = {
 	notes: '计分阶段开始时，若<中东>没有敌方国家陆军：英国损耗4张牌',
 }
 
+/*
+ * 【美国军备 US-A1】17211 北卡罗来纳级：计分阶段开始时：在<夏威夷>相邻地区征召1支海军。
+ * 17212 菲律宾侦察兵：计分阶段开始时：在<菲律宾>征召1支陆军。
+ * 17217 自由轮：计分阶段开始时：英国建设1支陆军。
+ *
+ * 17217 走「美国帮英国建设」范式（复用 17526 的 uk_build_delegate 委托）：
+ *   · 触发时只登记 game.uk_build_request，等同组响应帧全部表态、响应栈清空后
+ *     才由 response_reconcile_active 建立委托（否则 build_actions 响应分支提前 return，
+ *     resolve_uk_build_delegate 不在白名单 + ask_box 冲突 → 死锁）；
+ *   · 英国可用 15341 澳大利亚劳管局 / 15342 印度宣布参战（forgo_build_army）替换。
+ *   · 英国既无可建地也无可用替换卡时不弹触发窗（避免白付军备发动代价）。
+ */
+RESPONSE_EFFECTS['17211'] = {
+	name: '北卡罗来纳级',
+	actor: '美国',
+	trigger: {
+		on: 'scoring',
+		/* 预检：<夏威夷>相邻至少有一处能征召美国海军，避免不可征召时白付代价 */
+		filter: (g, ctx, side) => {
+			if (!(ctx && ctx.nation === '美国' && side === ALLIES)) return false
+			const hw = space_id_of('夏威夷')
+			if (hw == null) return false
+			return neighbors_of(g, Number(hw), faction_of_nation('美国'))
+				.some(sp => can_recruit_at(g, '美国', Number(sp), 'navy').ok)
+		},
+	},
+	notes: '计分阶段开始时：在<夏威夷>相邻地区征召1支海军',
+}
+
+RESPONSE_EFFECTS['17212'] = {
+	name: '菲律宾侦察兵',
+	actor: '美国',
+	trigger: {
+		on: 'scoring',
+		/* 预检：<菲律宾>能征召美国陆军，避免已占满/无补给时白付代价 */
+		filter: (g, ctx, side) => {
+			if (!(ctx && ctx.nation === '美国' && side === ALLIES)) return false
+			const sp = space_id_of('菲律宾')
+			return sp != null && can_recruit_at(g, '美国', sp, 'army').ok
+		},
+	},
+	notes: '计分阶段开始时：在<菲律宾>征召1支陆军',
+}
+
+RESPONSE_EFFECTS['17217'] = {
+	name: '自由轮',
+	actor: '美国',
+	trigger: {
+		on: 'scoring',
+		filter: (g, ctx, side) => {
+			if (side !== ALLIES || !ctx || ctx.nation !== '美国') return false
+			if (g.uk_build_delegate || g.uk_build_request) return false
+			return uk_build_places(g, '英国', 'army').length > 0 ||
+				uk_forgo_ids(g, '英国').length > 0
+		},
+	},
+	notes: '计分阶段开始时：英国建设1支陆军',
+}
+
 const RESPONSE_EFFECT_IMPL = {
 	/*
 	 * 【军备卡 14920】铀工程：选 1 个敌方国家损耗 2 张，德国 +2 分。
@@ -21311,6 +21418,69 @@ const RESPONSE_EFFECT_IMPL = {
 		}
 	},
 
+	/* 【美国军备 US-A1】17211 北卡罗来纳级：在<夏威夷>相邻地区征召 1 支美国海军 */
+	'17211': (game, side, ctx, choice) => {
+		const hw = space_id_of('夏威夷')
+		if (hw == null) return { ok: false, desc: '（找不到<夏威夷>地区）' }
+		const spaces = neighbors_of(game, Number(hw), faction_of_nation('美国'))
+			.map(Number)
+			.filter(sp => can_recruit_at(game, '美国', sp, 'navy').ok)
+		if (!spaces.length) return { ok: false, desc: '（<夏威夷>没有相邻地区）' }
+		if (choice === undefined || choice === null) {
+			return {
+				pending: true, kind: 'space',
+				candidates: spaces.map(sp => ({ id: sp, name: data.name_of(sp) })),
+				prompt: '《北卡罗来纳级》选择在<夏威夷>相邻地区征召美国海军的地区',
+			}
+		}
+		const sp = Number(choice)
+		if (spaces.indexOf(sp) < 0) return { ok: false, desc: '（所选地区不在<夏威夷>相邻范围内）' }
+		const r = recruit_piece(game, '美国', 'navy', sp)
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? ('美国在<' + data.name_of(sp) + '>征召 1 支海军')
+				: ('（征召失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/* 【美国军备 US-A1】17212 菲律宾侦察兵：在<菲律宾>征召 1 支美国陆军（照 14917，无选择） */
+	'17212': (game, side, ctx, choice) => {
+		const sp = space_id_of('菲律宾')
+		if (sp == null) return { ok: false, desc: '（找不到<菲律宾>地区）' }
+		const r = recruit_piece(game, '美国', 'army', sp)
+		return {
+			ok: !!(r && r.ok !== false),
+			desc: (r && r.ok !== false)
+				? '美国在<菲律宾>征召 1 支陆军'
+				: ('（征召失败：' + ((r && r.reason) || '') + '）'),
+		}
+	},
+
+	/*
+	 * 【美国军备 US-A1】17217 自由轮：计分阶段开始时 英国建设 1 支陆军。
+	 * 走 17526 民主兵工厂同款「让权英国建设」委托（uk_build_delegate）：
+	 * 本 impl 只登记 uk_build_request，待同组响应帧全部结算、响应栈清空后
+	 * 由 response_reconcile_active 建立委托（避免 build_actions 响应分支提前 return
+	 * 导致 resolve_uk_build_delegate 不在白名单 + ask_box 冲突）。
+	 */
+	'17217': (game, side, ctx, choice) => {
+		if (game.uk_build_delegate) return { ok: false, desc: '（已有英国建设委托进行中）' }
+		if (game.uk_build_request) return { ok: false, desc: '（英国建设委托已在排队）' }
+		const spots = uk_build_places(game, '英国', 'army')
+		const forgo = uk_forgo_ids(game, '英国')
+		if (!spots.length && !forgo.length)
+			return { ok: false, desc: '（英国当前无处建设陆军，也无可用替换状态卡）' }
+		game.uk_build_request = {
+			return_nation: game.current_nation || '美国',
+			source: '17217',
+		}
+		return {
+			ok: true,
+			desc: '英国将建设 1 支陆军（本组响应结算完毕后由英国选择地区；可用《澳大利亚劳管局》等替换）',
+		}
+	},
+
 	/* 【苏联军备 18012】自由德国全国委员会：按德国本回合损耗数再损耗德国牌库 */
 	'18012': (game, side, ctx, choice) => {
 		const byTurn = (game.ongoing && game.ongoing.germany_attrition_by_turn) || {}
@@ -22210,6 +22380,18 @@ function response_reconcile_active(game) {
 			 * （早先推进到一半时开出了响应窗口，见 advance_italy_chain 的守卫） */
 			resume_italy_chain(game)
 		}
+	}
+	/*
+	 * 【17217 自由轮】延迟激活英国建设委托：仅当响应栈真正清空、无挂起战斗/延期帧时。
+	 * 与上方 _deferred_nation_turn_armed / resume_italy_chain 同位置同守卫。
+	 */
+	if (game.uk_build_request && !top_response_frame(game) &&
+		!(game.response_queue || []).length && !game.pending_battle &&
+		!(game.battle_in_progress || 0) && !(game.deferred_response_stack || []).length &&
+		!game.uk_build_delegate) {
+		const _ukReq = game.uk_build_request
+		game.uk_build_request = null
+		offer_uk_build_army_delegate(game, _ukReq.return_nation)
 	}
 	/* 【2026-10-16】响应队列清空后，落账 17749 轴心协定的真实击杀信用 */
 	maybe_settle_axis_pact(game)
@@ -29491,7 +29673,7 @@ function on_turn_start(game) {
 		finish_su_build_budget(game)
 	}
 	if (game.uk_build_delegate) {
-		game.log.push('【民主兵工厂】回合已推进，未完成的委托自动收尾')
+		game.log.push(uk_build_log_tag(game.uk_build_delegate) + '回合已推进，未完成的委托自动收尾')
 		finish_uk_build_delegate(game)
 	}
 	/*
@@ -31021,15 +31203,13 @@ exports.view = function (state, current) {
 			 */
 			const forgoCands = []
 			if (isNation && cur === 'army' && dg.nation === game.current_nation) {
-				for (const cid of (game.table[dg.nation] || [])) {
-					const cfg = status_config_of(cid)
-					const tr = cfg && cfg.trigger
-					if (!tr || !(tr.cost && tr.cost.forgo_build_army)) continue
-					if (!status_active(game, cid, dg.nation)) continue
+				for (const cid of uk_forgo_ids(game, dg.nation)) {
 					const co = inst_card(cid)
 					forgoCands.push({ id: cid, name: (co && co.name) || String(cid) })
 				}
 			}
+			const srcFace = dg.source || '17526'
+			const srcCard = inst_card(srcFace)
 			return {
 				nation: dg.nation,
 				stage: dg.stage,                     /* 'order' | 'build' */
@@ -31039,6 +31219,9 @@ exports.view = function (state, current) {
 				total: (dg.order && dg.order.length) || 2,
 				remaining: dg.order ? dg.order.slice(dg.idx) : ['navy', 'army'],
 				skipped: dg.skipped.slice(),
+				/* 委托来源（'17526' 民主兵工厂 / '17217' 自由轮）与显示卡名 */
+				source: srcFace,
+				card_name: (srcCard && srcCard.name) || '民主兵工厂',
 				/* 当前兵种确实无处可建时，客户端给「放弃该兵种」按钮（不再静默删除） */
 				can_skip: !!(isNation && cur && cands.length === 0),
 				/* 【本体 #2】15341/15342 等「替换建设陆军」入口（仅 army 步、仅义务方） */
@@ -37943,6 +38126,12 @@ function action_next_phase(game, side, current, arg) {
 			game.log.push('【抗日义勇军】请先处理日本需弃置的 1 张手牌（并损耗 1 张），再推进阶段')
 			return game
 		}
+		/* 英国建设委托（17526 民主兵工厂 / 17217 自由轮）：委托未完成时禁止推进阶段，
+		 * 否则 current_nation 停在英国、按英国推进/推进错阶段。 */
+		if (game.uk_build_delegate) {
+			game.log.push('请先完成英国的建设（选地建设 / 替换 / 放弃），再推进阶段')
+			return game
+		}
 		/* 17555 大萧条的余波 ①：强制弃牌未完成前不得结束出牌阶段 */
 		if (game.us_depression_discard && game.us_depression_discard.pending) {
 			game.log.push('【出牌阶段】请先弃置《大萧条的余波》要求的 1 张手牌，再结束阶段')
@@ -39542,7 +39731,7 @@ function action_resolve_uk_build_delegate(game, side, current, arg) {
 	{
 		const dg = game.uk_build_delegate
 		if (!dg) {
-			game.log.push('当前没有待英国结算的《民主兵工厂》')
+			game.log.push('当前没有待英国结算的建设委托')
 			return game
 		}
 		if (faction_of_nation(dg.nation) !== side) {

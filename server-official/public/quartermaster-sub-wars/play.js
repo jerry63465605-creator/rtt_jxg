@@ -2150,9 +2150,13 @@ function update_uk_build_box() {
 		return
 	}
 	claim_ask_box('uk_build_delegate')
+	/* 委托来源：17526 民主兵工厂（海军+陆军）/ 17217 自由轮（仅陆军），文案随卡名与步数切换 */
+	const cardName = dg.card_name || '民主兵工厂'
+	const single = (dg.total === 1) || (dg.order && dg.order.length === 1)
 	if (dg.waiting_for) {
-		render_ask_box('民主兵工厂：等待【' + dg.waiting_for + '】建设',
-			'美国打出《民主兵工厂》，让权【' + dg.waiting_for + '】按所选顺序建设1支海军与1支陆军。', [])
+		render_ask_box(cardName + '：等待【' + dg.waiting_for + '】建设',
+			'美国打出《' + cardName + '》，让权【' + dg.waiting_for + '】' +
+			(single ? '建设1支陆军。' : '按所选顺序建设1支海军与1支陆军。'), [])
 		return
 	}
 	/*
@@ -2163,8 +2167,8 @@ function update_uk_build_box() {
 	 */
 	if (dg.stage === 'order') {
 		if (typeof clear_target_highlight === 'function') clear_target_highlight()
-		render_ask_box('民主兵工厂：选择建造顺序',
-			'美国打出《民主兵工厂》，让权【英国】按任意顺序建设1支海军与1支陆军。' +
+		render_ask_box(cardName + '：选择建造顺序',
+			'美国打出《' + cardName + '》，让权【英国】按任意顺序建设1支海军与1支陆军。' +
 			'请先选择【先建哪一支】—— 之后会严格按你选的顺序依次建造（先建的兵种可能让另一支变得可建）。',
 			[
 				{ label: '先建海军', cls: 'primary', onClick: () => send_action('resolve_uk_build_delegate', { first: 'navy' }) },
@@ -2178,9 +2182,11 @@ function update_uk_build_box() {
 	const cands = dg.candidates || []
 	const orderText = (dg.order || []).map(t => (t === 'navy' ? '海军' : '陆军')).join(' → ')
 	if (dg.can_skip || !cands.length) {
-		render_ask_box('民主兵工厂：无处建设' + zh,
-			'当前全图没有可建设' + zh + '的地区。放弃这一支后继续下一步' +
-			'（已选顺序：' + orderText + '）。',
+		render_ask_box(cardName + '：无处建设' + zh,
+			single
+				? '当前全图没有可建设' + zh + '的地区。放弃后结束本次委托。'
+				: '当前全图没有可建设' + zh + '的地区。放弃这一支后继续下一步' +
+					'（已选顺序：' + orderText + '）。',
 			[{
 				label: '放弃建造' + zh, cls: 'primary',
 				onClick: () => send_action('resolve_uk_build_delegate', { skip: true }),
@@ -2197,9 +2203,12 @@ function update_uk_build_box() {
 		label: '用《' + f.name + '》替换建设陆军',
 		onClick: () => send_action('resolve_uk_build_delegate', { forgo: f.id }),
 	}))
-	render_ask_box('民主兵工厂：英国建设' + zh + '（第 ' + step + '/' + total + ' 步）',
-		'点击地图上高亮的地区，英国建设1支' + zh + '。已选顺序：' + orderText + '。' +
-		(forgoBtns.length ? ' 或用下方状态卡替换：该步视为已建造，继续下一步。' : ''),
+	render_ask_box(cardName + '：英国建设' + zh + '（第 ' + step + '/' + total + ' 步）',
+		single
+			? '点击地图上高亮的地区，英国建设1支' + zh + '。' +
+				(forgoBtns.length ? ' 或用下方状态卡替换：该步视为已建造，委托结束。' : '')
+			: '点击地图上高亮的地区，英国建设1支' + zh + '。已选顺序：' + orderText + '。' +
+				(forgoBtns.length ? ' 或用下方状态卡替换：该步视为已建造，继续下一步。' : ''),
 		forgoBtns)
 }
 
